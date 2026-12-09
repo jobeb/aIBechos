@@ -19,6 +19,7 @@ from core import shared_data
 from core.ftp_client import sizes_by_top_level_folder
 from core.series_match import match_names_exclusively
 from core.trending import trending_score
+from core.amule_download import ALREADY_COMPLETED_REASON
 from core.applog import get_logger
 from core.status_colors import ERROR_COLOR, PENDING_COLOR, SUCCESS_COLOR, WARNING_COLOR
 
@@ -973,7 +974,21 @@ class CleanupCoreMixin:
                 year = int(item.year) if str(item.year or "").strip().isdigit() else None
             except (TypeError, ValueError):
                 year = None
-            return _sanq(item.name or filename), year
+            # Solo el título, como el ⬇ de Recomendado: el año va aparte
+            # (expected_year) y puntúa. En la query, Kad exige que el
+            # nombre lo lleve y dejaba fuera las versiones sin año (real:
+            # "Noche en el museo 2 2009", "DC Liga de supermascotas 2022").
+            import re as _re
+            title = item.name or filename
+            # Entre paréntesis siempre es el año; suelto solo si es el de la
+            # ficha ("Blade Runner 2049" es título, no año).
+            m = _re.match(r"^(.*?)\s*[(\[]((?:19|20)\d{2})[)\]]\s*$", title or "")
+            if not m and year:
+                m = _re.match(r"^(.*?)\s+(%d)\s*$" % year, title or "")
+            if m and m.group(1).strip():
+                title = m.group(1).strip()
+                year = year or int(m.group(2))
+            return _sanq(title), year
         try:
             from core.download_quality import _parse_season_episode
             se = _parse_season_episode(filename or "")
@@ -1203,6 +1218,14 @@ class CleanupCoreMixin:
                     # error..."), sin verla es imposible saber qué
                     # carácter la rompió. Detalle completo en el log.
                     _log.warning("Adelgazar %s: query %r falló: %s", filename, query, motivo)
+                    if motivo == ALREADY_COMPLETED_REASON:
+                        # La ligera ya se bajó antes: no es "sin ligera".
+                        # AutoWatcher la reprocesa como reemplazo si sigue
+                        # en la carpeta vigilada (ver _is_pending_slim_light).
+                        self._record_slim_replacement(item, filename, size, folder, query)
+                        self._set_status(f"La versión ligera de {filename[:40]} ya está bajada en aMule: "
+                                         "el modo automático la sube en lugar del gordo", WARNING_COLOR)
+                        return
                     self._set_status(f"Sin versión ligera para {filename[:40]}: {motivo} "
                                      f"(query: {query[:80]}) (el gordo no se toca)", WARNING_COLOR)
             self.after(0, _apply)

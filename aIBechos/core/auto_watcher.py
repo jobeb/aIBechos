@@ -290,6 +290,11 @@ class AutoWatcher:
         # _should_process (que borra la entrada para reprocesar) y _mark
         # (que la vuelve a escribir), ver _MAX_RETRY_ATTEMPTS.
         self._pending_attempts  = {}
+        # Claves "duplicado" ya reintentadas en esta sesión por ser la
+        # ligera de un adelgazamiento pendiente (ver _should_process): una
+        # vez por sesión, para no reprocesarlas en bucle si vuelven a salir
+        # duplicadas.
+        self._slim_dup_retried  = set()
         # Claves cuyo "Saltado (...)" ya se escribió en el log durante esta
         # sesión. Sin esto, _should_process escribía una línea por archivo ya
         # procesado en CADA ciclo de escaneo (80 archivos cada 10 s = 480
@@ -401,6 +406,17 @@ class AutoWatcher:
         self._logged_skips.add(mark)
         _log.debug("Saltado (%s): %s", reason, name)
 
+    def _is_pending_slim_light(self, key: str, name: str) -> bool:
+        """¿Es *name* (en la carpeta de *key*) la ligera de un gordo con
+        adelgazamiento pendiente? Solo una vez por sesión por archivo."""
+        if key in self._slim_dup_retried:
+            return False
+        try:
+            from core.slim_pending import pending_for_local_file
+            return pending_for_local_file(Path(key).parent / name) is not None
+        except Exception:
+            return False
+
     def _should_process(self, key: str, name: str) -> bool:
         """Comprueba _in_progress/_processed y decide si *key* debe
         procesarse ahora -- mismo criterio para vídeo/libro/cómic
@@ -416,6 +432,19 @@ class AutoWatcher:
             return False
         if key in self._processed:
             status = self._processed[key].get("status", "")
+            if status == "duplicado" and self._is_pending_slim_light(key, name):
+                # Ligera de un adelgazamiento pendiente que se omitió como
+                # "ya existe" (antes de v2.2.5 el reemplazo no subía si la
+                # ligera se llamaba igual que el gordo). Real: "DC Liga de
+                # supermascotas" 2.07 GB, bajada el 23/11 y "duplicado"
+                # para siempre; el siguiente 🪶 la veía en completados de
+                # aMule y no hacía nada. Se reprocesa: ahora reemplaza.
+                self._slim_dup_retried.add(key)
+                _log.info("Reprocesando ligera de un adelgazamiento pendiente "
+                          "(estaba como duplicado): %s", name)
+                del self._processed[key]
+                self._delete_entry(key)
+                return True
             if status in _PROTECTED_STATUSES:
                 # "renombrado", "identificado_manual" y "subiendo" los
                 # escribe la GUI cuando el usuario renombra/identifica/sube

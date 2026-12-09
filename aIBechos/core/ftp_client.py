@@ -326,6 +326,61 @@ class FTPClient:
             files.extend(self.list_files_recursive(f"{path.rstrip('/')}/{sub}", max_depth - 1))
         return files
 
+    def _entries_checked(self, path: str) -> "Optional[tuple[list[str], list[str]]]":
+        """(archivos, carpetas) directos de *path* en un solo listado, o
+        None si NO se pudo leer (corte, timeout). ([], []) solo cuando la
+        carpeta está vacía o no existe (550). Igual distinción que
+        list_files_checked, pero trayendo también las subcarpetas para
+        recorrer el árbol sin confundir un fallo con una carpeta vacía."""
+        if not self.is_connected():
+            return None
+        try:
+            files, dirs = [], []
+            for name, facts in self.ftp.mlsd(path):
+                if name in (".", ".."):
+                    continue
+                t = facts.get("type")
+                if t == "file":
+                    files.append(name)
+                elif t == "dir":
+                    dirs.append(name)
+            return files, dirs
+        except ftplib.error_perm as e:
+            if str(e).startswith("550"):
+                return [], []
+            # 500/502: sin MLSD -> probar LIST
+        except ftplib.all_errors:
+            return None
+        try:
+            lines = self._retrlines_lenient(f"LIST {path}")
+        except ftplib.error_perm as e:
+            return ([], []) if str(e).startswith("550") else None
+        except ftplib.all_errors:
+            return None
+        return _parse_unix_list_files(lines), _parse_unix_list_dirs(lines)
+
+    def list_files_recursive_checked(self, path: str, max_depth: int = 3) -> "Optional[list[str]]":
+        """Como list_files_recursive, pero None si CUALQUIER listado del
+        árbol falla (corte/timeout) en vez de perder archivos en silencio.
+        El reescaneo de episodios que faltan lo necesita: list_files (y, en
+        SFTP, _attrs) devuelven [] tanto si la carpeta está vacía como si el
+        listado se cortó, así que un fallo de red puntual se leía como "la
+        serie entera falta en el servidor" y la volvía a bajar completa (ver
+        core/missing_ep_scan.py). None = no fiarse; [] = de verdad vacía."""
+        if max_depth <= 0:
+            return []
+        entries = self._entries_checked(path)
+        if entries is None:
+            return None
+        files, dirs = list(entries[0]), entries[1]
+        for sub in dirs:
+            sub_files = self.list_files_recursive_checked(
+                f"{path.rstrip('/')}/{sub}", max_depth - 1)
+            if sub_files is None:
+                return None
+            files.extend(sub_files)
+        return files
+
     def list_tree_recursive(self, path: str) -> "dict | None":
         """Intenta traer el árbol COMPLETO bajo *path* en una sola
         petición con "LIST -R" -- una extensión no estándar de FTP que

@@ -164,6 +164,29 @@ def consume(entry: dict) -> None:
         pass
 
 
+def pending_for_local_file(path) -> dict | None:
+    """Pendiente que casa con el archivo local *path* solo por su nombre
+    y su peso (sin TMDB), o None. Mismo criterio que find_match: título
+    detectado + temporada/episodio, o año para películas."""
+    import re
+    from pathlib import Path
+    try:
+        from core.api_client import detect_episode
+        p = Path(path)
+        size = p.stat().st_size
+        name = p.name
+        det = detect_episode(name) or {}
+        season, episode = det.get("season"), det.get("episode")
+        if season and episode:
+            return find_match(load_pending(), "tv", det.get("title", ""),
+                              season, episode, "", size)
+        m = re.search(r"\b(?:19|20)\d{2}\b", name)
+        return find_match(load_pending(), "movie", det.get("title", "") or name,
+                          None, None, m.group(0) if m else "", size)
+    except Exception:
+        return None
+
+
 def find_match(entries: list, media_type: str, title: str,
                season=None, episode=None, year: str = "",
                local_size: int = 0, tmdb_id=None) -> dict | None:

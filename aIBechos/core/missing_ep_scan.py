@@ -1226,19 +1226,28 @@ class MissingEpScanMixin:
                         all_show_names=self._known_series_names_from_cache())
                     for root, d in matched_folders:
                         path = f"{root.rstrip('/')}/{d}"
-                        # Dos listados unidos, como en el cruce completo --
-                        # un listado cortado dejaría fuera un episodio suelto.
-                        files = set(own_ftp_single.list_files_recursive(path, max_depth=2))
-                        files |= set(own_ftp_single.list_files_recursive(path, max_depth=2))
+                        # "Checked": None si el listado se cortó (no [] como
+                        # list_files_recursive), para no confundir un fallo de
+                        # red con una carpeta vacía y rebajar la serie entera
+                        # (p.ej. Solar Opposites: SFTP cayó a mitad del listado,
+                        # salió 0 en el FTP y autocompletar bajó las 5 temporadas).
+                        files = own_ftp_single.list_files_recursive_checked(path, max_depth=2)
+                        if files is None:
+                            present = None
+                            break
                         for fn in files:
                             det = detect_episode(fn)
                             if det.get("season") and det.get("episode"):
                                 present.add((det["season"], det["episode"]))
                                 for extra_ep in det.get("extra_episodes", []):
                                     present.add((det["season"], extra_ep))
-                    _log.info("Reescaneo individual: '%s' -> %d episodio(s) en el FTP, carpeta(s): %s",
-                              name, len(present),
-                              ", ".join(sorted(f"{r}/{d}" for r, d in matched_folders)) or "ninguna")
+                    if present is None:
+                        _log.info("Reescaneo individual: '%s' -- listado del FTP incompleto "
+                                  "(corte/timeout), no se fía del recuento", name)
+                    else:
+                        _log.info("Reescaneo individual: '%s' -> %d episodio(s) en el FTP, carpeta(s): %s",
+                                  name, len(present),
+                                  ", ".join(sorted(f"{r}/{d}" for r, d in matched_folders)) or "ninguna")
                 else:
                     present = None
             finally:

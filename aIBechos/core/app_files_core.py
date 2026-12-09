@@ -423,22 +423,8 @@ class FilesCoreMixin(FilesUploadMixin, FilesIdentifyMixin):
         *original_path*, o None (ver core/slim_pending.find_match: exige
         identidad y que pese <= 85% del gordo)."""
         try:
-            from core.slim_pending import load_pending, find_match
-            from core.api_client import detect_episode
-            import re as _re
-            try:
-                size = Path(original_path).stat().st_size
-            except OSError:
-                return None
-            name = Path(original_path).name
-            det = detect_episode(name) or {}
-            season, episode = det.get("season"), det.get("episode")
-            if season and episode:
-                return find_match(load_pending(), "tv", det.get("title", ""),
-                                  season, episode, "", size)
-            m = _re.search(r"\b(?:19|20)\d{2}\b", name)
-            return find_match(load_pending(), "movie", det.get("title", "") or name,
-                              None, None, m.group(0) if m else "", size)
+            from core.slim_pending import pending_for_local_file
+            return pending_for_local_file(original_path)
         except Exception:
             return None
 

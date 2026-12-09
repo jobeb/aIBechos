@@ -167,6 +167,9 @@ _NON_VIDEO_EXTS = {
     "srt", "sub", "idx", "txt", "nfo", "jpg", "jpeg", "png", "gif",
     "emulecollection", "cue", "md5", "sfv", "pdf", "epub", "log", "ini",
     "db", "torrent", "magnet",
+    # Real: "Noche.en.el.museo.2...._chapters.xml" (1.1 KB) puntuó 92.5 y
+    # gastó uno de los intentos del juez IA al adelgazar.
+    "xml", "htm", "html", "url", "lnk", "nzb", "par2", "sha1", "sha256",
 }
 # Indicadores técnicos genéricos (codecs/contenedor: NO son proveedores y no
 # dan bonus de confianza). Los nombres de grupos/colectores NO van aquí: todo
@@ -1529,6 +1532,10 @@ def eligible_results(results: list, is_movie: bool = False,
                   and not is_german_only(r.name)
                   and not is_portuguese_only(r.name)
                   and not is_user_blocked(r.name)
+                  # Un .xml/.nfo/.srt no es la película ni el capítulo:
+                  # la penalización sola no basta (un nombre perfecto
+                  # seguía por encima del umbral).
+                  and not is_non_video_ext(_ext(r.name))
                   and not (is_movie and _parse_season_episode(r.name) is not None)]
     if max_size and max_size > 0:
         # "Adelgazar": solo vale algo ESTRICTAMENTE más ligero que lo que

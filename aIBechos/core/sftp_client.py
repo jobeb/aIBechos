@@ -286,6 +286,27 @@ class SFTPClient(FTPClient):
         return [a.filename for a in attrs
                 if a.st_mode is not None and stat_mod.S_ISREG(a.st_mode)]
 
+    def _entries_checked(self, path: str) -> "Optional[tuple[list[str], list[str]]]":
+        """Ver FTPClient._entries_checked: (archivos, carpetas) o None si el
+        listado falla. Un solo listdir_attr (SFTP ya trae el tipo de cada
+        entrada), a diferencia del _attrs normal que no distingue el corte
+        de la carpeta vacía."""
+        if not self.is_connected():
+            return None
+        try:
+            attrs = self.sftp.listdir_attr(path or "/")
+        except FileNotFoundError:
+            return [], []
+        except Exception as e:
+            if getattr(e, "errno", None) == errno.ENOENT:
+                return [], []
+            return None
+        files = [a.filename for a in attrs
+                 if a.st_mode is not None and stat_mod.S_ISREG(a.st_mode)]
+        dirs = [a.filename for a in attrs
+                if a.st_mode is not None and stat_mod.S_ISDIR(a.st_mode)]
+        return files, dirs
+
     def list_files(self, path: str) -> list[str]:
         if not self.is_connected():
             return []
