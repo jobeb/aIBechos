@@ -99,6 +99,8 @@ def test_shared_config_keys_pins_the_exact_set():
         # Dirección de la web de solicitudes: la misma para todo el grupo
         # (decisión explícita del usuario: configuración de servidor).
         "solicitudes_web_url",
+        # Mínimo de GB libres en datos2 para descargar: decisión de grupo.
+        "download_min_free_gb",
         # Listas de proveedores P2P: decisión deliberada de grupo (mismo
         # capítulo en el mismo idioma lo pulse quien lo pulse) -- ver
         # core/server_config.py. amule_host/port/password siguen siendo de

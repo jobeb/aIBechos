@@ -145,6 +145,11 @@ SHARED_CONFIG_KEYS = (
     # grupo (el worker la avisa al completar, ver gui/app.py::
     # _download_requests_notify_web).
     "solicitudes_web_url",
+    # Mínimo de GB libres en datos2 para poder descargar: decisión de grupo
+    # sobre el servidor, no de cada equipo (ver core/amule_download.py::
+    # download_space_ok). La web lleva su propio umbral, pero debe valer lo
+    # mismo (solicitudes-web/api/lib.php).
+    "download_min_free_gb",
     # Listas de proveedores de P2P (ver core/download_quality) -- mismo
     # motivo que las plantillas: decisión de grupo, no de cada equipo.
     "p2p_trusted_groups", "p2p_blocked_groups",

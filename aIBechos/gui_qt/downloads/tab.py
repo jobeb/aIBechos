@@ -831,6 +831,23 @@ class DownloadsTab(QWidget):
         self._status(f"Enviando descarga #{res.number} a aMule...")
 
         def worker():
+            # Freno por espacio: con datos2 por debajo del mínimo no se baja
+            # nada, tampoco a mano (ver core/amule_download.download_space_ok).
+            from core.amule_download import download_space_ok
+            try:
+                space_ok, free, min_bytes = download_space_ok(self.host.config_data)
+            except Exception:
+                space_ok, free, min_bytes = True, None, 0
+            if not space_ok:
+                def deny():
+                    self.rmodel.busy[k] = theme.ICON_DL_FAIL
+                    self._status(
+                        f"No se descarga: quedan {(free or 0) / (1024 ** 3):.1f} GB en datos2 "
+                        f"(mínimo {min_bytes / (1024 ** 3):.0f} GB). Libera espacio e inténtalo de nuevo.",
+                        WARNING_COLOR)
+                    self.results_view.viewport().update()
+                ui(deny)
+                return
             ok, raw = self.session.download(res)
             h = _hash_hex(res)
             already = bool(ok and h and self.host._download_hash_in_shared(h))

@@ -21,6 +21,18 @@ from core.status_colors import ERROR_COLOR, PENDING_COLOR, SUCCESS_COLOR, WARNIN
 
 _log = get_logger("aIBechos.gui", "app.log")
 
+# Estados desde los que una acción EXPLÍCITA del usuario (botón "Subir
+# seleccionados", ▲ de fila) puede (re)lanzar una subida -- no solo
+# "listo"/"renombrado": también "omitido" (saltado por duplicado, al
+# pedirlo a mano se vuelve a preguntar por el conflicto), "en_cola" parado
+# (tanda que ya terminó) y "error" (reintento). Se dejan fuera "subido"
+# (ya está), "subiendo" (en marcha ahora) y los previos a identificar
+# ("pendiente"/"buscando"/"auto", sin media_info fiable). Antes el botón
+# de selección solo admitía "listo"/"renombrado" y descartaba en silencio
+# los "Omitido"/"En cola" seleccionados, mientras que el ▲ de fila sí los
+# subía -- misma acción, distinto resultado según el botón.
+_UPLOADABLE_STATES = ("listo", "renombrado", "omitido", "en_cola", "error")
+
 
 class _UploadTargetError(Exception):
     """Sin destino remoto calculable (falta categoría o ruta en Ajustes)."""
@@ -1601,7 +1613,7 @@ class FilesUploadMixin:
             added = 0
             for e in entries:
                 if ((e not in self._upload_queue or getattr(e, "_upload_dropped", False))
-                        and e.status in ("listo", "renombrado")):
+                        and e.status in _UPLOADABLE_STATES):
                     e._upload_dropped = False
                     self._reserve_manual_entries([e])
                     self._upload_queue.append(e)
@@ -1635,13 +1647,16 @@ class FilesUploadMixin:
         self._enqueue_or_start(ready)
 
     def _upload_selected_ftp(self):
-        # Soporta multi-selección (Ctrl/Shift) igual que Asignar
+        # Soporta multi-selección (Ctrl/Shift) igual que Asignar. Mismo
+        # criterio de estados que el ▲ de fila (_UPLOADABLE_STATES): incluye
+        # "Omitido" (duplicados) y "En cola" parados, no solo
+        # "listo"/"renombrado".
         sel = self._current_selection()
-        targets = [e for e in sel if e.media_info and e.status in ("listo", "renombrado")]
+        targets = [e for e in sel if e.media_info and e.status in _UPLOADABLE_STATES]
         if not targets:
-            # Fallback al ancla si la selección no tiene listos pero el ancla sí
+            # Fallback al ancla si la selección no tiene subibles pero el ancla sí
             entry = self._selected_entry
-            if entry and entry.media_info and entry.status in ("listo", "renombrado"):
+            if entry and entry.media_info and entry.status in _UPLOADABLE_STATES:
                 targets = [entry]
         if not targets:
             # Mensaje más informativo: cuántos tenían media_info y en qué estado estaban
@@ -1652,9 +1667,18 @@ class FilesUploadMixin:
             detalle = ", ".join(f"{k}:{v}" for k, v in estados.items()) if estados else "sin selección"
             if n_con_info == 0:
                 self._set_status("Ningún archivo seleccionado tiene información TMDB asignada — usa Asignar primero", WARNING_COLOR)
+            elif estados.get("subido"):
+                self._set_status(f"Los seleccionados ya están subidos ({detalle})", WARNING_COLOR)
             else:
-                self._set_status(f"Ningún seleccionado en estado listo/renombrado ({detalle}) — revisa Asignar", WARNING_COLOR)
+                self._set_status(f"Ningún seleccionado se puede subir ahora ({detalle})", WARNING_COLOR)
             return
+        # Pedidos a mano: reabrir la revisión de conflicto (igual que
+        # _upload_one) para que un "Omitido" por duplicado vuelva a
+        # preguntar en vez de volver a saltarse solo.
+        for e in targets:
+            e._upload_dropped = False
+            e._conflict_policy = None
+            e._conflict_dup = None
         self._enqueue_or_start(targets)
 
     @staticmethod

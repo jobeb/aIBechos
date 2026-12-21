@@ -43,7 +43,7 @@ def looks_like_season_split(season_episode_numbers: list, missing_in_season: lis
     return set(missing_in_season) == second_half
 
 
-def apply_season_split_filter(missing: dict, expected: dict) -> tuple[dict, set]:
+def apply_season_split_filter(missing: dict, expected: dict, present_total: int = None) -> tuple[dict, set]:
     """Quita de *missing* las temporadas que looks_like_season_split
     identifica con alta confianza como desajuste de numeración con TMDB
     (ver su docstring, caso real de Disenchantment) -- el patrón exacto de
@@ -52,7 +52,26 @@ def apply_season_split_filter(missing: dict, expected: dict) -> tuple[dict, set]
     "que faltan" en vez de solo mostrarse con un aviso. Devuelve
     (missing_filtrado, temporadas_quitadas) -- el segundo se sigue
     guardando en la fila como "split_seasons" para el aviso ⚠ junto al
-    resumen, aunque ya no sume al recuento principal."""
+    resumen, aunque ya no sume al recuento principal.
+
+    *present_total* (número total de episodios que de verdad hay, sumando
+    TODAS las temporadas presentes, incluidas las que TMDB no conoce): el
+    patrón "falta justo la segunda mitad" solo es un desajuste de
+    numeración si esos episodios existen de verdad en otro sitio -- caso
+    (Des)encanto, 50 presentes de 50 esperados repartidos en 5 "Partes".
+    Si hay MENOS episodios presentes que los que TMDB espera en total, es
+    que faltan de verdad y no se filtra nada: caso real de "MASHLE: MAGIC
+    AND MUSCLES", cuya ficha de TMDB mete los dos cours en una sola
+    temporada de 24 y de la que solo se tienen los 12 primeros -- sin esto
+    la segunda mitad encajaba con el patrón de "split", se ocultaba el
+    hueco y, al reconstruir el cruce con el FTP "lo presente = esperado −
+    hueco", se daban por presentes los 12 que faltaban y la serie salía
+    como completa. None = sin dato de presencia, se mantiene el
+    comportamiento de antes (solo mira el patrón)."""
+    if present_total is not None:
+        total_expected = sum(len(eps) for eps in expected.values())
+        if present_total < total_expected:
+            return missing, set()
     split_seasons = {season for season, eps in missing.items()
                      if looks_like_season_split(expected.get(season, []), eps)}
     if not split_seasons:

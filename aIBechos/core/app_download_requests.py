@@ -348,6 +348,20 @@ class DownloadRequestsMixin:
                       "%d pendiente(s)", len(candidates))
             self._download_requests_warn_amule_down(len(candidates))
             candidates = []
+        if candidates:
+            # datos2 por debajo del mínimo: no se descarga nada. No se
+            # reclama (si no, se reclamaría y soltaría en cada ciclo); lo
+            # ya reclamado por este equipo se suelta más abajo sin gastar
+            # intento (ver LOW_SPACE_REASON en _download_request_launch).
+            try:
+                from core.amule_download import download_space_ok
+                space_ok, _free, _minb = download_space_ok(self.config_data)
+            except Exception:
+                space_ok = True
+            if not space_ok:
+                _log.info("Solicitudes: datos2 por debajo del mínimo, no se reclaman "
+                          "%d pendiente(s) hasta liberar espacio", len(candidates))
+                candidates = []
         for rid, _entry in candidates:
             if active >= max(1, max_active):
                 break
@@ -1427,7 +1441,7 @@ class DownloadRequestsMixin:
         downloading; todo falla -> release con el motivo (suelta el claim
         para que otro equipo lo reintente, con intentos acotados)."""
         from core import download_requests as _dr
-        from core.amule_download import ALREADY_COMPLETED_REASON
+        from core.amule_download import ALREADY_COMPLETED_REASON, LOW_SPACE_REASON
         from core.amule_search import build_amule_query, build_amule_season_query
         entry = data.get(req_id) or {}
         user = self._download_requests_user()
@@ -1495,12 +1509,19 @@ class DownloadRequestsMixin:
                                 "title": name, "season": s, "episode": e})
             except Exception as ex:
                 ok, motivo, _h = False, str(ex)[:200], ""
-            if not ok and motivo == _dr.AMULE_UNAVAILABLE:
-                # Fallo de este PC, no de lo pedido: no seguir probando
-                # objetivos (cada uno espera el timeout de conexión).
+            if not ok and motivo in (_dr.AMULE_UNAVAILABLE, LOW_SPACE_REASON):
+                # Estado del equipo/servidor, no fallo de lo pedido: no se
+                # sigue probando objetivos (cada uno espera el timeout de
+                # conexión) y luego se suelta SIN gastar intento (espera a
+                # tener aMule o espacio). Con datos2 casi lleno, igual que
+                # con aMule cerrado: la solicitud se queda pendiente.
                 last_error = motivo
-                _log.warning("Solicitudes: %s sin lanzar: aMule no responde en este equipo",
-                             _dr.describe(entry))
+                if motivo == LOW_SPACE_REASON:
+                    _log.info("Solicitudes: %s sin lanzar: datos2 por debajo del mínimo, se espera a liberar espacio",
+                              _dr.describe(entry))
+                else:
+                    _log.warning("Solicitudes: %s sin lanzar: aMule no responde en este equipo",
+                                 _dr.describe(entry))
                 break
             if not ok and motivo == ALREADY_COMPLETED_REASON:
                 # aMule ya lo tiene bajado (en Incoming, esperando a
@@ -1542,8 +1563,10 @@ class DownloadRequestsMixin:
                 self._download_request_record_replacement(entry, name, year)
                 nd = _dr.mark_replacement_launched(nd, req_id) or nd
             return nd, True
-        if last_error == _dr.AMULE_UNAVAILABLE:
-            # Sin gastar intento: que la coja un equipo con aMule.
+        if last_error in (_dr.AMULE_UNAVAILABLE, LOW_SPACE_REASON):
+            # Sin gastar intento: que la coja un equipo con aMule, o se
+            # reintente cuando datos2 tenga espacio. No es un fallo de lo
+            # pedido, así que la web no debe darla por "Fallida".
             return _dr.unclaim(data, req_id, user=user, error=last_error), False
         _log.warning("Solicitudes: %s no se pudo lanzar (%s)", _dr.describe(entry),
                      last_error or "no encontrado")

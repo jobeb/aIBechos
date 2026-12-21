@@ -133,6 +133,44 @@ def test_apply_season_split_filter_only_removes_the_matching_season():
     assert split_seasons == {1}
 
 
+def test_apply_season_split_filter_keeps_gap_when_episodes_dont_exist():
+    # Caso real: "MASHLE: MAGIC AND MUSCLES". Su ficha de TMDB mete los dos
+    # cours en una temporada de 24, pero solo se tienen los 12 primeros. La
+    # segunda mitad (13-24) encaja con el patrón de "temporada partida",
+    # PERO esos episodios no existen en ningún sitio (solo hay 12 presentes
+    # de 24 esperados) -- así que es un hueco de verdad, no un desajuste de
+    # numeración, y no debe filtrarse. Sin este guardián, el hueco se
+    # ocultaba y el cruce con el FTP ("presente = esperado - hueco") daba
+    # la serie por completa.
+    expected = {1: list(range(1, 25))}
+    missing = {1: list(range(13, 25))}
+    filtered, split_seasons = apply_season_split_filter(missing, expected, present_total=12)
+    assert filtered == {1: list(range(13, 25))}
+    assert split_seasons == set()
+
+
+def test_apply_season_split_filter_still_splits_when_episodes_exist_elsewhere():
+    # (Des)encanto con el dato de presencia: 50 episodios esperados y 50
+    # presentes (repartidos en 5 "Partes", las dos últimas en temporadas
+    # que TMDB no conoce) -- el contenido está entero, solo renumerado, así
+    # que la segunda mitad de T1 y T2 sí debe seguir tratándose como split.
+    expected = {1: list(range(1, 21)), 2: list(range(1, 21)), 3: list(range(1, 11))}
+    missing = {1: list(range(11, 21)), 2: list(range(11, 21))}
+    filtered, split_seasons = apply_season_split_filter(missing, expected, present_total=50)
+    assert filtered == {}
+    assert split_seasons == {1, 2}
+
+
+def test_apply_season_split_filter_without_present_total_keeps_old_behavior():
+    # Sin dato de presencia (present_total=None) se mantiene el
+    # comportamiento de antes: solo mira el patrón de "segunda mitad".
+    expected = {1: list(range(1, 25))}
+    missing = {1: list(range(13, 25))}
+    filtered, split_seasons = apply_season_split_filter(missing, expected)
+    assert filtered == {}
+    assert split_seasons == {1}
+
+
 def test_find_unknown_seasons_detects_seasons_tmdb_does_not_know():
     # Anfibilandia/Amphibia: el servidor tiene temporadas 1, 2 y 3, pero el
     # ID de TMDB emparejado (posiblemente equivocado) solo conoce la 1.

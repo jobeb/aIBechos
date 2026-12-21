@@ -244,8 +244,13 @@ class MissingEpScanMixin:
                  present_season_counts=None, server_id=None, folder_name=None, ai_verdict=None):
             # missing aquí es SOLO para mostrar -- la caché en disco (más
             # abajo, cache[key] = {...}) guarda el hueco SIN filtrar, ver
-            # apply_season_split_filter.
-            missing, split_seasons = apply_season_split_filter(missing, expected or {})
+            # apply_season_split_filter. present_total: solo se trata como
+            # "temporada partida" si los episodios existen de verdad en
+            # algún sitio (ver el caso Mashle en apply_season_split_filter).
+            _present_total = (sum((present_season_counts or {}).values())
+                              if present_season_counts else None)
+            missing, split_seasons = apply_season_split_filter(missing, expected or {},
+                                                               present_total=_present_total)
             # Para la puntuación de tendencia (ver core/trending.py) --
             # parse_media_date() ya es idempotente tanto si la entrada viene
             # de una sola fuente (fecha cruda, string ISO8601 o epoch de
@@ -1360,7 +1365,12 @@ class MissingEpScanMixin:
 
         # missing aquí es SOLO para mostrar -- cache_entry["missing"] se
         # corrige más abajo, tras el cruce con el FTP, antes de guardar.
-        missing, split_seasons = apply_season_split_filter(missing, expected)
+        # present_total: solo "temporada partida" si los episodios existen
+        # de verdad (ver el caso Mashle en apply_season_split_filter) --
+        # sin esto, ocultar la segunda mitad hacía que el cruce con el FTP
+        # la reconstruyera como presente y la serie saliera completa.
+        missing, split_seasons = apply_season_split_filter(
+            missing, expected, present_total=sum(present_season_counts.values()))
         new_row = {
             "tmdb_id": tmdb_id, "name": name, "source": source, "server_id": server_id,
             "missing": missing, "summary": format_missing_summary(name, missing),

@@ -217,6 +217,15 @@ DEFAULTS = {
     "download_requests_enabled": True,
     "download_requests_interval": 300,
     "download_requests_max_active": 5,
+    # GB libres mínimos en el disco de las descargas (datos2) por debajo de
+    # los cuales NO se descarga nada -- ni esta app (botón manual de
+    # Descargas, autocompletado, solicitudes de la web, "Episodios que
+    # faltan"...) ni la web de solicitudes (que lo comprueba por su cuenta,
+    # ver solicitudes-web/api/lib.php::sol_download_space). Decisión de
+    # grupo sobre el servidor -> configuración de SERVIDOR
+    # (core/server_config.py). Sin poder medir el espacio NO se bloquea
+    # (fail-open, igual que AutoWatcher).
+    "download_min_free_gb": 50,
     # Web de solicitudes (solicitudes-web): el worker la avisa al marcar
     # algo como completado para que mande la notificación push. Igual
     # para todos -> configuración de SERVIDOR (core/server_config.py).

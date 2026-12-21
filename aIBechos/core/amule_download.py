@@ -28,6 +28,129 @@ EC_LOCK = threading.Lock()
 ALREADY_COMPLETED_REASON = "ya en completados de aMule (no se vuelve a bajar)"
 JUDGE_MAX_TRIES = 3
 
+#: GB libres mínimos en el disco de las descargas (datos2) por debajo de los
+#: cuales NO se descarga nada -- ni la app ni la web (la web lo lleva aparte
+#: en solicitudes-web/api/lib.php). El valor real sale de config
+#: ("download_min_free_gb", decisión de grupo -> core/server_config.py); este
+#: es el defecto si no está configurado.
+DOWNLOAD_MIN_FREE_GB_DEFAULT = 50
+
+#: Motivo cuando datos2 está por debajo del mínimo. Es un marcador estable
+#: (el worker de solicitudes lo compara para esperar en vez de fallar, ver
+#: core/app_download_requests.py) y a la vez el texto que se enseña.
+LOW_SPACE_REASON = "sin espacio libre suficiente en datos2"
+
+#: Caché corta del espacio libre de datos2 para no sondear el FTP en cada
+#: descarga (el autocompletado lanza muchas seguidas). Igual que la caché de
+#: 60 s de la web.
+_space_cache: dict = {"ts": 0.0, "free": None, "key": None}
+_space_cache_lock = threading.Lock()
+
+
+def download_min_free_bytes(config) -> int:
+    """Mínimo de bytes libres en datos2 para poder descargar (config
+    ``download_min_free_gb``, defecto DOWNLOAD_MIN_FREE_GB_DEFAULT)."""
+    try:
+        gb = float(config.get("download_min_free_gb", DOWNLOAD_MIN_FREE_GB_DEFAULT))
+    except (TypeError, ValueError):
+        gb = DOWNLOAD_MIN_FREE_GB_DEFAULT
+    if gb < 0:
+        gb = DOWNLOAD_MIN_FREE_GB_DEFAULT
+    return int(gb * 1024 ** 3)
+
+
+def _download_space_root(config) -> str:
+    """Raíz representativa del disco que recibe las descargas (series):
+    p.ej. "/datos2/series/". De la primera categoría tv o del
+    ftp_path_template (es ahí donde aterriza lo descargado); "/datos2/" si
+    no hay nada configurado. Se usa tal cual para get_free_space (FTP hace
+    CWD a esa ruta, que existe; el espacio libre es el del disco entero,
+    así que vale cualquier ruta suya) y para el emparejamiento con Jellyfin
+    (get_jellyfin_free_space_for_root casa por los últimos segmentos)."""
+    roots = []
+    try:
+        cats = config.get("ftp_categories", {}) or {}
+        for c in (cats.get("tv") or []):
+            r = (c.get("root") or "").strip()
+            if r:
+                roots.append(r)
+    except Exception:
+        pass
+    tpl = (config.get("ftp_path_template", "") or "").strip()
+    if tpl:
+        roots.append(tpl)
+    for r in roots:
+        # Solo los segmentos fijos iniciales: "/datos2/series/{serie}/..."
+        # -> "/datos2/series" (una ruta real, sin el literal "{serie}" que
+        # no existe y haría fallar el CWD del FTP). Las raíces de categoría
+        # no llevan placeholders, así que quedan igual.
+        segs = []
+        for s in r.replace("\\", "/").split("/"):
+            if not s:
+                continue
+            if "{" in s:
+                break
+            segs.append(s)
+        if segs:
+            return "/" + "/".join(segs)
+    return "/datos2"
+
+
+def datos2_free_bytes(config, ttl: float = 60.0):
+    """Espacio libre (bytes) del disco de las descargas (datos2), por
+    FTP/SFTP y, si el servidor no lo da (p.ej. vsftpd), por Jellyfin. None
+    si no se pudo medir -- en ese caso NO se bloquea (fail-open, igual que
+    AutoWatcher y la web: nadie se queda sin descargar por un fallo de
+    medición). Cacheado *ttl* s por servidor+raíz. Nunca lanza."""
+    root = _download_space_root(config)
+    key = (config.get("ftp_host", ""), config.get("ftp_port", 21), root)
+    now = time.time()
+    with _space_cache_lock:
+        if _space_cache["key"] == key and now - _space_cache["ts"] < ttl:
+            return _space_cache["free"]
+    free = None
+    try:
+        if not (config.get("ftp_host", "") or "").strip():
+            raise ValueError("sin servidor FTP configurado")
+        ftp = make_client(config.get("ftp_protocol", "ftp"))
+        try:
+            ftp.connect(config.get("ftp_host", ""), int(config.get("ftp_port", 21)),
+                        config.get("ftp_user", ""), config.get("ftp_password", ""),
+                        config.get("ftp_use_tls", False))
+            if ftp.is_connected():
+                free = ftp.get_free_space(root)
+        finally:
+            try:
+                ftp.disconnect()
+            except Exception:
+                pass
+    except Exception as e:
+        _log.debug("datos2_free_bytes: FTP no dio el espacio (%s)", e)
+        free = None
+    if free is None and config.get("jellyfin_enabled"):
+        try:
+            from core.media_server_refresh import get_jellyfin_free_space_for_root
+            free = get_jellyfin_free_space_for_root(
+                root, config.get("jellyfin_host", ""),
+                config.get("jellyfin_api_key", ""))
+        except Exception:
+            free = None
+    with _space_cache_lock:
+        _space_cache.update(ts=now, free=free, key=key)
+    return free
+
+
+def download_space_ok(config):
+    """(ok, free_bytes_o_None, min_bytes). ok=False solo si se MIDIÓ el
+    espacio y está por debajo del mínimo; sin medición -> ok=True
+    (fail-open). Lo usan auto_download, la pestaña Descargas y el worker de
+    solicitudes para no descargar nada con datos2 casi lleno."""
+    free = datos2_free_bytes(config)
+    min_bytes = download_min_free_bytes(config)
+    if free is None:
+        return True, None, min_bytes
+    return free >= min_bytes, free, min_bytes
+
 
 def downloads_key(r) -> str:
     """Clave estable entre sondeos: hash aMule si existe, si no name|size."""
@@ -281,6 +404,14 @@ def auto_download(config, ec_lock, query: str, search_type: str | None = None,
     season, episode, year}); si la descarga se lanza se apunta con el
     nombre elegido para que AutoWatcher no tenga que adivinarla al
     subirla (ver core/download_origin.py)."""
+    # Freno por espacio: con datos2 por debajo del mínimo no se descarga
+    # nada (ni esto ni la web, que lo lleva aparte). Sin medición se deja
+    # pasar (fail-open). Cacheado 60 s para no sondear el FTP cada vez.
+    space_ok, free, min_bytes = download_space_ok(config)
+    if not space_ok:
+        _log.info("auto_download: %r NO se lanza, datos2 con %.1f GB libres (mínimo %.0f GB)",
+                  query, (free or 0) / (1024 ** 3), min_bytes / (1024 ** 3))
+        return False, LOW_SPACE_REASON, "", ""
     ec = ec_client_from_config(config)
     try:
         with ec_lock:

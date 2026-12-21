@@ -111,7 +111,14 @@ def rows_from_cache(cache: dict, complete: bool) -> list:
         present_season_counts = {int(k): v for k, v in (entry.get("present_season_counts") or {}).items()}
         # La caché guarda el hueco SIN filtrar -- el filtro de temporadas
         # partidas se aplica aquí, al reconstruir la fila para mostrar.
-        missing, split_seasons = apply_season_split_filter(missing, expected)
+        # present_total (episodios presentes en todas las temporadas): solo
+        # se trata como "temporada partida" si esos episodios existen de
+        # verdad en algún sitio (ver el caso Mashle en
+        # apply_season_split_filter).
+        _present_total = (sum(present_season_counts.values())
+                          if present_season_counts else None)
+        missing, split_seasons = apply_season_split_filter(missing, expected,
+                                                           present_total=_present_total)
         results.append({
             "tmdb_id": int(key), "name": name, "source": entry.get("source", ""),
             "server_id": entry.get("server_id"),
