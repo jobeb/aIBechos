@@ -32,9 +32,10 @@ from gui_qt.actions import Action, ActionsDelegate, ActionsRole
 from gui_qt.bridge import run_in_thread, ui
 from gui_qt.ficha import TmdbFicha
 
-C_NAME, C_SIZE, C_TREND, C_FAV, C_LOCK, C_ACT = range(6)
-HEADERS = ["Candidata", "Tamaño", "Tendencia", "★", "🔒", ""]
-SORT_KEYS = {C_NAME: "candidata", C_SIZE: "tamano", C_TREND: "tendencia"}
+C_NAME, C_SIZE, C_VIEWS, C_TREND, C_FAV, C_LOCK, C_ACT = range(7)
+HEADERS = ["Candidata", "Tamaño", "Visualizaciones", "Tendencia", "★", "🔒", ""]
+SORT_KEYS = {C_NAME: "candidata", C_SIZE: "tamano", C_VIEWS: "visualizaciones",
+             C_TREND: "tendencia"}
 WATCHED = ["(sin filtro)", "Nunca vista", "Vista, sin repetir en", "Pocas reproducciones",
            "Sin datos de visionado"]
 SRC_TXT = {"desired": "deseado", "typical": "mediana", "resolution_cap": "techo resolución"}
@@ -161,6 +162,11 @@ class CleanupModel(QAbstractItemModel):
                     return f"{icon} {shown} ⚠ {other}" if other else f"{icon} {shown}"
                 if col == C_SIZE:
                     return fmt_size(it.size_bytes)
+                if col == C_VIEWS:
+                    # Nº de reproducciones (Jellyfin/Plex). Sin datos de
+                    # visionado (sin fuente) se marca con "—", no "0", que
+                    # sería "nunca vista" teniendo datos.
+                    return str(it.play_count or 0) if it.source else "—"
                 if col == C_TREND:
                     return format_trending_score(trending_score(it.play_count, it.last_played_ts, time.time()))
                 if col == C_FAV:
@@ -173,6 +179,12 @@ class CleanupModel(QAbstractItemModel):
                     warn = (f"\n⚠ El nombre dice otro año y {it.source or 'el servidor'} le asigna "
                             f"{other}: puede estar mal identificada." if other else "")
                     return f"{it.name}\n{host._cleanup_item_reason_text(it)}\n{it.ftp_path}{warn}"
+                if col == C_VIEWS:
+                    if not it.source:
+                        return "Sin datos de visionado (no casa con Jellyfin/Plex)."
+                    n = it.play_count or 0
+                    return (f"{n} reproducción{'es' if n != 1 else ''} según {it.source or 'el servidor'}."
+                            if n else f"Nunca reproducida según {it.source or 'el servidor'}.")
                 if col == C_TREND:
                     return explain_trending_score(it.play_count, it.last_played_ts, time.time())
                 if col == C_FAV:
@@ -188,13 +200,13 @@ class CleanupModel(QAbstractItemModel):
             elif role == Qt.FontRole and col == C_NAME:
                 return self._bold
             elif role == Qt.ForegroundRole:
-                if col in (C_SIZE, C_TREND):
+                if col in (C_SIZE, C_VIEWS, C_TREND):
                     return QBrush(QColor(PENDING_COLOR))
                 if col == C_FAV:
                     return QBrush(QColor(theme.ACCENT if host._is_favorite(it.media_type, it.tmdb_id) else PENDING_COLOR))
                 if col == C_LOCK:
                     return QBrush(QColor(theme.ACCENT if host._is_reserved(it.media_type, it.tmdb_id) else PENDING_COLOR))
-            elif role == Qt.TextAlignmentRole and col in (C_FAV, C_LOCK, C_TREND):
+            elif role == Qt.TextAlignmentRole and col in (C_FAV, C_LOCK, C_VIEWS, C_TREND):
                 return int(Qt.AlignCenter)
             return None
         if col != C_NAME:
@@ -282,7 +294,7 @@ class CleanupTab(QWidget):
         self.view.customContextMenuRequested.connect(self._context_menu)
         hdr = self.view.header()
         fill_columns(self.view, C_NAME, key="cleanup")
-        for c, w in ((C_SIZE, 85), (C_TREND, 80), (C_FAV, 28), (C_LOCK, 28), (C_ACT, 104)):
+        for c, w in ((C_SIZE, 85), (C_VIEWS, 110), (C_TREND, 80), (C_FAV, 28), (C_LOCK, 28), (C_ACT, 104)):
             hdr.resizeSection(c, w)
         hdr.setSectionsClickable(True)
         hdr.sectionClicked.connect(self._on_header)

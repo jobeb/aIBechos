@@ -29,8 +29,8 @@ from gui_qt.columns import fill_columns
 from gui_qt.actions import ActionsDelegate
 from gui_qt.dialogs import AmuleTemplateDialog
 from gui_qt.files.detail_panel import FilesDetailPanel
-from gui_qt.files.dialogs import (ClearDialog, EditRemoteDirDialog, FixIdentificationDialog,
-                                  SameSeriesDialog)
+from gui_qt.files.dialogs import (ClearDialog, DiscardErrorsDialog, EditRemoteDirDialog,
+                                  FixIdentificationDialog, SameSeriesDialog)
 from gui_qt.files.model import (COL_ACTIONS, COL_BAR, COL_DEST, COL_DET, COL_FAV, COL_LOCK, COL_NAME,
                                 COL_NN, COL_SIZE, COL_SPD, COL_STAT, SORT_KEYS, FilesModel,
                                 ProgressDelegate)
@@ -502,6 +502,11 @@ class FilesTab(QWidget):
             host._clear_detail()
             self.refresh_table()
             return
+        # Sin tanda activa: avisar si hay archivos en error (subida fallida),
+        # que son trabajo sin terminar -- antes se quitaban en silencio.
+        errores = [e for e in host.files if e.status == "error"]
+        if errores and DiscardErrorsDialog.ask(self.window(), len(errores)).result != "todo":
+            return
         host.files.clear()
         host._clear_detail()
         self.refresh_table()
@@ -519,6 +524,12 @@ class FilesTab(QWidget):
                 # entera, también lo no seleccionado.
                 host._drop_from_upload(pendientes)
             else:
+                return
+        else:
+            # Sin tanda activa: avisar si entre los seleccionados hay archivos
+            # en error (subida fallida) antes de quitarlos de la lista.
+            errores = [e for e in sel if e.status == "error"]
+            if errores and DiscardErrorsDialog.ask(self.window(), len(errores)).result != "todo":
                 return
         host.files = [e for e in host.files if id(e) not in sel_ids]
         host._multi_selected = {e for e in host._multi_selected if id(e) not in sel_ids}

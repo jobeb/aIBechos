@@ -16,6 +16,16 @@ from core.ec_client import EcClient
 
 _log = get_logger("aIBechos.gui", "app.log")
 
+#: Caché corta del listado de archivos de las carpetas de películas del FTP,
+#: para confirmar la presencia REAL de una peli antes de dar la solicitud por
+#: hecha sin descargar (ver _movie_present_on_ftp). El ciclo del worker es de
+#: minutos; ~2 min evita reconectar por cada peli de un lote sin arrastrar una
+#: ficha fantasma de Jellyfin/Plex más de un ciclo.
+_MOVIE_FTP_CACHE_TTL = 120.0
+#: {"ts": float, "key": tuple, "listings": {root: [stems] | None}}
+_movie_ftp_cache: dict = {"ts": 0.0, "key": None, "listings": None}
+_movie_ftp_cache_lock = threading.Lock()
+
 
 class DownloadRequestsMixin:
     # Constantes de clase (antes en App, gui/app.py)
@@ -1079,6 +1089,92 @@ class DownloadRequestsMixin:
                 _log.warning("Solicitudes: no se pudo llamar a la web (%s): %s", url, e)
         threading.Thread(target=_go, daemon=True).start()
 
+    def _movie_roots(self) -> list:
+        """Raíces FTP donde viven las películas (categorías "movie"), p.ej.
+        ["/datos/peliculas/", "/datos/pelispeques"]. Las pelis se guardan
+        como archivo suelto en la raíz (plantilla vacía), no en subcarpeta."""
+        try:
+            cats = self.config_data.get("ftp_categories", {}) or {}
+        except Exception:
+            return []
+        roots = []
+        for c in (cats.get("movie") or []):
+            try:
+                r = (c.get("root") or "").strip()
+            except Exception:
+                r = ""
+            if r and r not in roots:
+                roots.append(r)
+        return roots
+
+    def _movie_ftp_listings(self, roots: list) -> dict | None:
+        """{root: [stems] | None} de los archivos de cada carpeta de pelis
+        (None en una raíz = no se pudo listar; [] = vacía/no existe).
+        Cacheado _MOVIE_FTP_CACHE_TTL s por (host, puerto, raíces). None
+        entero si no hay conexión. Una sola conexión para todas las raíces;
+        nunca lanza."""
+        key = (self.config_data.get("ftp_host", ""),
+               self.config_data.get("ftp_port", 21), tuple(roots))
+        now = _time.time()
+        with _movie_ftp_cache_lock:
+            if (_movie_ftp_cache["key"] == key
+                    and now - _movie_ftp_cache["ts"] < _MOVIE_FTP_CACHE_TTL):
+                return _movie_ftp_cache["listings"]
+        import os as _os
+        own_ftp = self._download_requests_ftp()
+        if own_ftp is None:
+            return None
+        listings: dict = {}
+        try:
+            for root in roots:
+                try:
+                    names = own_ftp.list_files_checked(root)
+                except Exception:
+                    names = None
+                if names is None:
+                    listings[root] = None
+                else:
+                    listings[root] = [_os.path.splitext(n)[0] for n in names]
+        finally:
+            try:
+                own_ftp.disconnect()
+            except Exception:
+                pass
+        with _movie_ftp_cache_lock:
+            _movie_ftp_cache.update(ts=now, key=key, listings=listings)
+        return listings
+
+    def _movie_present_on_ftp(self, title, year) -> bool | None:
+        """¿Existe de verdad en el FTP un archivo de la peli (*title*,
+        *year*)? True si alguna carpeta de pelis tiene un archivo que casa
+        (misma regla names_match que el resto); False solo si TODAS las
+        raíces se pudieron listar y en ninguna está; None si no se pudo
+        comprobar (sin raíces, sin conexión o alguna raíz ilegible) -- en
+        ese caso el llamador NO debe negar la presencia. Nunca lanza."""
+        try:
+            from core import download_requests as _dr
+            title = str(title or "").strip()
+            if not title:
+                return None
+            roots = self._movie_roots()
+            if not roots:
+                return None
+            listings = self._movie_ftp_listings(roots)
+            if listings is None:
+                return None
+            all_listed = True
+            for root in roots:
+                stems = listings.get(root)
+                if stems is None:
+                    all_listed = False
+                    continue
+                for stem in stems:
+                    if _dr.names_match(title, year, stem, None):
+                        return True
+            return False if all_listed else None
+        except Exception:
+            return None
+
     def _download_request_check_done(self, entry: dict, server_index: dict | None = None) -> str | None:
         """Revisa si lo pedido ya está en el servidor: "done" (ya no
         falta), "stuck" (downloading sin verificar en más de
@@ -1116,6 +1212,7 @@ class DownloadRequestsMixin:
                 pass
             return self._download_request_check_done_stuck(entry)
         if media_type == "movie":
+            ms_present = False
             for row in (getattr(self, "_movies_results", None) or []):
                 try:
                     if int(row.get("tmdb_id")) != tmdb_id:
@@ -1123,10 +1220,24 @@ class DownloadRequestsMixin:
                 except (TypeError, ValueError):
                     continue
                 if row.get("in_server"):
-                    return "done"
+                    ms_present = True
                 break   # el in_server de la caché puede ir atrasado: historial
-            if tmdb_id in (server_index or {}).get("movies", set()):
-                return "done"
+            if not ms_present and tmdb_id in (server_index or {}).get("movies", set()):
+                ms_present = True
+            if ms_present:
+                # El "in_server" de una peli sale SOLO de Jellyfin/Plex (no
+                # hay cruce FTP para películas, a diferencia de las series):
+                # puede ser una ficha fantasma (una copia borrada y la
+                # biblioteca sin reescanear) y cerraría la solicitud sin que
+                # el archivo esté de verdad (real: Dune Parte dos, dada por
+                # hecha a las 08:46 con el archivo aún sin subir). Antes de
+                # darla por hecha SIN descargar, confirmar en el FTP. Solo se
+                # niega si el FTP se pudo mirar y el archivo no está; si no
+                # se pudo (None), se confía en el servidor de medios como
+                # antes (no se re-descarga algo que sí puede estar).
+                if self._movie_present_on_ftp(entry.get("title"),
+                                              entry.get("year")) is not False:
+                    return "done"
             # Subida por ESTE pc aunque las listas aún no lo reflejen
             # (real: "Sin piedad" subida y la solicitud sin done).
             try:

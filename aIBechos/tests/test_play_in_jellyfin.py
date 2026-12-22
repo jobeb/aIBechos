@@ -150,18 +150,38 @@ def test_find_episode_id(monkeypatch):
     assert msr.find_jellyfin_episode_id("", "k", "S", 1, 1) is None
 
 
-def test_worker_recien_subido_pide_indexar_y_espera(tmp_path, monkeypatch):
-    """Recién subido: Jellyfin aún no lo tiene -> se le pide indexar y se
-    abre en cuanto aparece, sin caer al local."""
+def test_worker_episodio_no_indexado_abre_la_serie(tmp_path, monkeypatch):
+    """Recién subido: la SERIE ya está en Jellyfin pero el episodio todavía no.
+    Se abre la ficha de la serie (no se cae al local) y se pide reindexar."""
     import core.media_server_refresh as msr
     import webbrowser
     h = _host_jellyfin()
-    lookups = []
     monkeypatch.setattr(msr, "find_jellyfin_item_by_tmdb_id",
-                        lambda *a: lookups.append(1) or {"id": "SERIE1"})
-    # El capítulo aparece al tercer intento
-    monkeypatch.setattr(msr, "find_jellyfin_episode_id",
-                        lambda *a: "EP9" if len(lookups) >= 3 else None)
+                        lambda host, key, tid, mt: {"id": "SERIE1", "name": "Serie"})
+    monkeypatch.setattr(msr, "find_jellyfin_episode_id", lambda *a: None)   # el episodio aún no está
+    asked = []
+    monkeypatch.setattr(msr, "request_jellyfin_index", lambda cfg, info: asked.append(info.tmdb_id))
+    monkeypatch.setattr(h, "_play_local_file", lambda e: h.calls.append(("local", e)))
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))
+    h._play_in_jellyfin_worker(_entry(tmp_path))
+    assert opened == ["http://nas:8096/web/#/details?id=SERIE1"]   # la serie, no el local
+    assert asked == [100]                                          # se pidió reindexar
+    assert "local" not in [c[0] for c in h.calls]
+    assert any(c[0] == "status" and "indexa" in c[1] for c in h.calls)
+
+
+def test_worker_serie_ausente_espera_y_luego_abre_la_serie(tmp_path, monkeypatch):
+    """Ni la serie está aún: se pide index, se espera, y en cuanto aparece la
+    serie se abre su ficha (aunque el episodio concreto todavía no esté)."""
+    import core.media_server_refresh as msr
+    import webbrowser
+    h = _host_jellyfin()
+    items = []
+    # La serie aparece al tercer sondeo.
+    monkeypatch.setattr(msr, "find_jellyfin_item_by_tmdb_id",
+                        lambda *a: items.append(1) or ({"id": "SERIE1"} if len(items) >= 3 else None))
+    monkeypatch.setattr(msr, "find_jellyfin_episode_id", lambda *a: None)
     asked = []
     monkeypatch.setattr(msr, "request_jellyfin_index", lambda cfg, info: asked.append(info.tmdb_id))
     monkeypatch.setattr(h, "_JELLYFIN_PLAY_WAIT_S", 5.0)
@@ -170,6 +190,5 @@ def test_worker_recien_subido_pide_indexar_y_espera(tmp_path, monkeypatch):
     opened = []
     monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))
     h._play_in_jellyfin_worker(_entry(tmp_path))
-    assert len(asked) == 1
-    assert opened == ["http://nas:8096/web/#/details?id=EP9"]
+    assert opened == ["http://nas:8096/web/#/details?id=SERIE1"]
     assert "local" not in [c[0] for c in h.calls]

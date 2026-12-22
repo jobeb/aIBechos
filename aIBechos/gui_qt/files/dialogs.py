@@ -327,6 +327,23 @@ class ClearDialog(_ChoiceDialog):
                       (cancel_label, "todo", "danger")])
 
 
+class DiscardErrorsDialog(_ChoiceDialog):
+    """Limpiar cuando NO hay una tanda activa pero sí archivos en "error"
+    (subida fallida): avisa antes de quitarlos. Son trabajo sin terminar que
+    el usuario suele querer reintentar -- quitarlos en silencio hacía perder
+    su estado sin preguntar. Devuelve "todo" para seguir, None para cancelar."""
+
+    def __init__(self, parent, errores: int):
+        super().__init__(parent, "Quitar archivos con error", close_result=None, width=440)
+        plural = "s" if errores != 1 else ""
+        self.label(f"Hay {errores} archivo{plural} con error de subida en la lista.", bold=True)
+        self.label("Si limpias ahora se quitan de la lista (siguen en tu disco, pero "
+                   "pierdes su estado y no podrás reintentar la subida desde aquí).",
+                   color=theme.PENDING_COLOR)
+        self.buttons([("Cancelar", None, None),
+                      ("Quitar de todas formas", "todo", "danger")])
+
+
 class SameSeriesDialog(_ChoiceDialog):
     """+ Carpeta con 2+ libros/cómics: ¿misma serie? (cerrar = uno a uno)."""
 

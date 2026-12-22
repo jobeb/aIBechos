@@ -387,7 +387,8 @@ def auto_download(config, ec_lock, query: str, search_type: str | None = None,
                   typical_size: int | None = None, max_size: int | None = None,
                   is_movie: bool = False, expected_year: int | None = None,
                   exclude_hashes=(), require_castellano: bool = False,
-                  score_query: str | None = None, origin: dict | None = None):
+                  score_query: str | None = None, origin: dict | None = None,
+                  priority=None, cancel=None):
     """Busca *query* en aMule y descarga el mejor candidato
     (core.download_quality.best_result). Devuelve (ok, motivo, hash_hex,
     nombre_elegido). *max_size*: techo en bytes ("Adelgazar").
@@ -403,7 +404,13 @@ def auto_download(config, ec_lock, query: str, search_type: str | None = None,
     *origin*: la ficha que se buscaba ({tmdb_id, media_type, title,
     season, episode, year}); si la descarga se lanza se apunta con el
     nombre elegido para que AutoWatcher no tenga que adivinarla al
-    subirla (ver core/download_origin.py)."""
+    subirla (ver core/download_origin.py).
+    *priority*: core.ec_priority.ManualSearchPriority (o None). Si se pasa,
+    esta búsqueda es de FONDO y cede el paso a la búsqueda manual del usuario
+    mientras su ventana de gracia siga activa -- así una búsqueda automática
+    no borra en aMule los resultados que el usuario acaba de buscar y va a
+    descargar (ver core/ec_priority.py). *cancel*: Event para no esperar de
+    más si el worker se para."""
     # Freno por espacio: con datos2 por debajo del mínimo no se descarga
     # nada (ni esto ni la web, que lo lleva aparte). Sin medición se deja
     # pasar (fail-open). Cacheado 60 s para no sondear el FTP cada vez.
@@ -412,6 +419,14 @@ def auto_download(config, ec_lock, query: str, search_type: str | None = None,
         _log.info("auto_download: %r NO se lanza, datos2 con %.1f GB libres (mínimo %.0f GB)",
                   query, (free or 0) / (1024 ** 3), min_bytes / (1024 ** 3))
         return False, LOW_SPACE_REASON, "", ""
+    # Cortesía con la búsqueda manual: esperar a que el usuario termine antes
+    # de lanzar la nuestra (que, al buscar, le borraría sus resultados en
+    # aMule). No tiene efecto si no hay actividad manual reciente.
+    if priority is not None:
+        if not priority.wait_until_clear(cancel=cancel):
+            if cancel is not None and cancel.is_set():
+                return False, "cancelado", "", ""
+            _log.info("auto_download: %r sigue tras agotar la espera por la búsqueda manual", query)
     ec = ec_client_from_config(config)
     try:
         with ec_lock:

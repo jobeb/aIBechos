@@ -49,6 +49,12 @@ class AppContext(QObject):
         self.favorites = _load_fav()
         self.reservations = _load_res()
         self.ec_lock = EC_LOCK
+        # Prioridad de la búsqueda manual de aMule sobre las automáticas: las
+        # de fondo (autocompletado, solicitudes...) ceden el paso para no
+        # borrar en aMule los resultados que el usuario acaba de buscar y va a
+        # descargar (ver core/ec_priority.py y core/amule_download.auto_download).
+        from core.ec_priority import ManualSearchPriority
+        self.manual_search_priority = ManualSearchPriority()
         self._last_sync = {}
         self._ftp_dir_cache = {}       # raíz FTP -> carpetas, vive lo que dure la sesión
         self._ftp_dir_lock = threading.Lock()

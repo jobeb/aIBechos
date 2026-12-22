@@ -122,6 +122,7 @@ class QtAppCore(FilesCoreMixin, SharedSyncMixin, MissingEpScanMixin, AutoComplet
         # Autocompletado (⚡) y solicitudes de la web
         from core.auto_series import load_local_cache as _load_auto_series
         self._amule_ec_lock = ctx.ec_lock
+        self._manual_search_priority = ctx.manual_search_priority
         self._auto_series_shared = _load_auto_series()
         self._last_auto_series_sync_ts = 0.0
         self._missing_ep_auto_busy = set()

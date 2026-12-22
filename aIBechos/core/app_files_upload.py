@@ -123,6 +123,13 @@ class FilesUploadMixin:
 
     def _start_ftp_upload(self, entries):
         if self._upload_running:
+            # Diagnóstico: si esto se repite sin que haya una subida visible en
+            # marcha, _upload_running se quedó colgado en True (hilo de la cola
+            # muerto por una excepción) y toda subida manual sale por aquí en
+            # silencio -- ahora el worker lo recupera (ver _queue_worker_guarded),
+            # pero dejamos rastro en el log por si acaso.
+            _log.info("Subir: ignorado, ya hay una subida en marcha (%d en cola)",
+                      len(self._upload_queue or []))
             self._set_status("Ya hay una subida en progreso", WARNING_COLOR)
             return
         if not self.config_data.get("ftp_host", ""):
@@ -266,7 +273,7 @@ class FilesUploadMixin:
             entry._conflict_dup = None
             self._update_row(entry)
         self._refresh_ftp_columns()
-        threading.Thread(target=self._queue_worker, daemon=True).start()
+        threading.Thread(target=self._queue_worker_guarded, daemon=True).start()
 
     def _queue_stop_all(self):
         self._upload_cancel.set()
@@ -1259,10 +1266,42 @@ class FilesUploadMixin:
         if result_path is not None:
             entry.path = str(result_path)
 
+    def _queue_worker_guarded(self):
+        """Envoltura del hilo de la cola: pase lo que pase, _upload_running
+        NUNCA debe quedarse en True. Sin esto, una excepción inesperada en
+        _queue_worker (pool, prescan, red...) mataba el hilo dejando la bandera
+        puesta, y a partir de ahí TODA subida manual salía en silencio por el
+        "ya hay una subida en progreso" de _start_ftp_upload -- el botón parecía
+        roto para siempre hasta reiniciar la app."""
+        try:
+            self._queue_worker()
+        except Exception:
+            _log.exception("Subida: la tanda terminó con una excepción inesperada")
+        finally:
+            if self._upload_running:
+                # El cuerpo no llegó a su epílogo (resetearía esto él mismo):
+                # recuperar estado para que se pueda volver a intentar.
+                _log.warning("Subida: recuperando estado tras un fallo -- se libera la cola")
+                self._upload_running        = False
+                self._upload_current_idx    = -1
+                self._upload_current_remote = ""
+                self._upload_batch_size     = 0
+                self._upload_queue          = []
+                self._upload_skip_of        = {}
+                try:
+                    self._release_manual_entries(list(getattr(self, "_upload_queue", []) or []))
+                except Exception:
+                    pass
+                self.after(0, lambda: self._set_status(
+                    "La subida se detuvo por un error -- vuelve a intentarlo", ERROR_COLOR))
+                self.after(0, self._restore_ftp_row_buttons)
+
     def _queue_worker(self):
         from concurrent.futures import ThreadPoolExecutor
 
         parallel   = max(1, min(5, int(self.config_data.get("ftp_parallel", 1))))
+        _log.info("Subida: arranca tanda de %d archivo(s), hasta %d conexión(es)",
+                  len(self._upload_queue or []), parallel)
 
         # Subidas transfiriendo AHORA MISMO (no las conexiones configuradas)
         # -- ver get_speed_kbs. Lo incrementa/decrementa cada worker al coger
@@ -1321,6 +1360,9 @@ class FilesUploadMixin:
             # barra de estado, pero nada actualizaba las filas ya puestas en
             # cola en _begin_ftp_upload, así que parecía que la subida se
             # había quedado colgada sin explicación.
+            _log.warning("Subida: no se pudo abrir ninguna conexión FTP (%s); "
+                         "%d archivo(s) quedan en error",
+                         connect_error or "sin detalle", len(self._upload_queue or []))
             for entry in self._upload_queue:
                 entry.status    = "error"
                 entry.error_msg = connect_error or "No se pudo conectar al servidor FTP"

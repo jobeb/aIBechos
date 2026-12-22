@@ -518,6 +518,9 @@ class DownloadsTab(QWidget):
         self.search_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
         self._prepare_typical(query)
+        # Prioridad: mientras el usuario busca a mano, las búsquedas de fondo
+        # ceden el paso para no borrarle los resultados en aMule.
+        self.host._note_manual_ec_activity()
         self._token = self.session.start(
             query, st, ft,
             on_results=lambda r: ui(lambda rr=r: self._on_live(rr)),
@@ -562,6 +565,10 @@ class DownloadsTab(QWidget):
         self.stop_btn.setEnabled(False)
 
     def _on_live(self, results):
+        # Cada sondeo con resultados refresca la ventana de prioridad: mientras
+        # el usuario tiene resultados frescos y puede descargar, las búsquedas
+        # de fondo siguen cediendo el paso.
+        self.host._note_manual_ec_activity()
         if not results and self._results:
             return   # sondeo vacío: se conserva lo ya mostrado
         self._pending = results
@@ -829,6 +836,10 @@ class DownloadsTab(QWidget):
         self.rmodel.busy[k] = theme.ICON_DL_BUSY
         self.results_view.viewport().update()
         self._status(f"Enviando descarga #{res.number} a aMule...")
+        # Al descargar a mano, refrescar la prioridad: aunque la búsqueda ya
+        # haya terminado, aMule debe seguir con ESTOS resultados hasta que la
+        # orden salga (si no, una búsqueda de fondo invalidaría el resultado).
+        self.host._note_manual_ec_activity()
 
         def worker():
             # Freno por espacio: con datos2 por debajo del mínimo no se baja

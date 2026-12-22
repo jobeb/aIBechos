@@ -15,6 +15,15 @@ _log = get_logger("aIBechos.gui", "app.log")
 
 class DownloadsCoreMixin:
 
+    def _note_manual_ec_activity(self) -> None:
+        """La pestaña Descargas la llama al buscar, recibir resultados y
+        descargar a mano: refresca la ventana de prioridad para que las
+        búsquedas automáticas de fondo NO borren en aMule los resultados que el
+        usuario acaba de buscar (ver core/ec_priority.py)."""
+        prio = getattr(self, "_manual_search_priority", None)
+        if prio is not None:
+            prio.note_manual_activity()
+
     def _downloads_open_ec(self):
         """Abre UNA conexión EC nueva (no reutilizable: aMule solo soporta
         una conexión a la vez y una nueva cierra la anterior, así que no se

@@ -604,6 +604,10 @@ class CleanupCoreMixin:
         siempre con lo que se ve."""
         if key == "tendencia":
             return lambda it: trending_score(it.play_count, it.last_played_ts, _time.time())
+        if key == "visualizaciones":
+            # Sin datos de visionado (sin fuente) al final, por debajo del 0
+            # real de "nunca vista con datos": -1 ordena antes que 0 ascendente.
+            return lambda it: (it.play_count or 0) if it.source else -1
         if key == "tamano":
             return lambda it: it.size_bytes
         if key == "year":

@@ -6,6 +6,7 @@ solo cuenta una subida posterior al lanzamiento."""
 import time
 from types import MethodType, SimpleNamespace
 
+import core.app_download_requests as adr
 import core.download_requests as dr
 from core.app_download_requests import DownloadRequestsMixin as App
 
@@ -17,6 +18,10 @@ def _fake_app():
         _missing_ep_results=[],
     )
     app._download_request_check_done_stuck = App._download_request_check_done_stuck
+    # El servidor de medios dice "presente"; por defecto el FTP no se puede
+    # mirar (None) -> se confía en el servidor de medios, como antes del
+    # cruce FTP. Los tests que prueban la ficha fantasma lo sustituyen.
+    app._movie_present_on_ftp = lambda title, year: None
     return app
 
 
@@ -567,3 +572,84 @@ def test_ciclo_reaparece_en_amule_reinicia_la_cuenta(monkeypatch):
         app._download_requests_amule_state = estado
         App._download_requests_cycle(app)
     assert all(p["r1"]["status"] == "downloading" for p in pushed)
+
+
+# --- Verificación en FTP antes de dar una peli por hecha (caso Dune Parte
+# dos: Jellyfin/Plex la daban presente sin estar el archivo en el FTP) ---
+
+def test_peli_fantasma_en_servidor_de_medios_no_es_done(monkeypatch):
+    """El servidor de medios la da presente pero el FTP confirma que NO
+    está: no se cierra sin descargar (sigue pendiente)."""
+    monkeypatch.setattr(dr, "load_upload_history", lambda path=None: [])
+    app = _fake_app()
+    app._movie_present_on_ftp = lambda title, year: False   # FTP: no está
+    entry = dict(MOVIE, status="pending", claimed_at=0)
+    assert App._download_request_check_done(app, entry) is None
+
+
+def test_peli_confirmada_en_ftp_si_es_done():
+    """Servidor de medios la da presente y el FTP lo confirma -> done."""
+    app = _fake_app()
+    app._movie_present_on_ftp = lambda title, year: True
+    assert App._download_request_check_done(app, dict(MOVIE)) == "done"
+
+
+def _reset_movie_cache():
+    with adr._movie_ftp_cache_lock:
+        adr._movie_ftp_cache.update(ts=0.0, key=None, listings=None)
+
+
+def _movie_app(roots, listings):
+    """App mínima para _movie_present_on_ftp. *listings*: {root: [nombres]
+    | None} que devuelve el FTP falso, o None entero para 'sin conexión'."""
+    _reset_movie_cache()
+    app = SimpleNamespace(config_data={
+        "ftp_categories": {"movie": [{"root": r} for r in roots]},
+        "ftp_host": "h", "ftp_port": 22})
+    if listings is None:
+        app._download_requests_ftp = lambda: None
+    else:
+        app._download_requests_ftp = lambda: SimpleNamespace(
+            list_files_checked=lambda path: listings.get(path),
+            disconnect=lambda: None)
+    for m in ("_movie_roots", "_movie_ftp_listings", "_movie_present_on_ftp"):
+        setattr(app, m, MethodType(getattr(App, m), app))
+    return app
+
+
+ROOT = "/datos/peliculas/"
+
+
+def test_movie_present_on_ftp_encuentra_el_archivo():
+    app = _movie_app([ROOT], {ROOT: ["Dune Parte dos (2024).mkv", "Otra (2020).mkv"]})
+    assert app._movie_present_on_ftp("Dune: Parte dos", "2024") is True
+
+
+def test_movie_present_on_ftp_listado_sin_el_archivo_es_false():
+    app = _movie_app([ROOT], {ROOT: ["Otra peli (2020).mkv"]})
+    assert app._movie_present_on_ftp("Dune: Parte dos", "2024") is False
+
+
+def test_movie_present_on_ftp_raiz_ilegible_es_none():
+    # El FTP no pudo listar la carpeta (corte/timeout): no se afirma ausencia.
+    app = _movie_app([ROOT], {ROOT: None})
+    assert app._movie_present_on_ftp("Dune: Parte dos", "2024") is None
+
+
+def test_movie_present_on_ftp_sin_conexion_es_none():
+    app = _movie_app([ROOT], None)
+    assert app._movie_present_on_ftp("Dune: Parte dos", "2024") is None
+
+
+def test_movie_present_on_ftp_sin_raices_es_none():
+    app = _movie_app([], {})
+    assert app._movie_present_on_ftp("Dune: Parte dos", "2024") is None
+
+
+def test_movie_present_on_ftp_busca_en_varias_raices():
+    # En la primera no está; en la de pelis infantiles sí.
+    peques = "/datos/pelispeques"
+    app = _movie_app([ROOT, peques],
+                     {ROOT: ["Otra (2020).mkv"],
+                      peques: ["La Patrulla Canina La pelicula (2021).mkv"]})
+    assert app._movie_present_on_ftp("La Patrulla Canina La pelicula", "2021") is True

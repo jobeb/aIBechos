@@ -722,8 +722,15 @@ class FilesCoreMixin(FilesUploadMixin, FilesIdentifyMixin):
         navegador para pulsar play allí. A propósito NO se abre el stream
         directo (/Videos/.../stream): según el formato el navegador lo
         descarga (stream.avi) o lo pone en su reproductor propio en vez
-        de en Jellyfin. Si no está (aún no reindexó la subida, o falló la
-        red) se cae al archivo local si existe."""
+        de en Jellyfin.
+
+        Clave del caso "recién subido": Jellyfin tarda en indexar el archivo
+        nuevo (a menudo más del minuto y medio que se esperaba), así que antes
+        se agotaba la espera y se caía al archivo LOCAL -- el usuario veía que
+        "nunca abre Jellyfin". Ahora, si la SERIE ya está en Jellyfin aunque el
+        episodio recién subido todavía no, se abre YA la ficha de la serie (y
+        se pide el reindexado): el episodio aparecerá ahí en un rato. Solo se
+        cae al local si ni la serie/película está todavía en Jellyfin."""
         info = entry.media_info
         try:
             cfg = self.config_data
@@ -734,37 +741,51 @@ class FilesCoreMixin(FilesUploadMixin, FilesIdentifyMixin):
             from core.media_server_refresh import (find_jellyfin_episode_id,
                                                    find_jellyfin_item_by_tmdb_id,
                                                    request_jellyfin_index)
+            is_tv_ep = info.media_type == "tv" and info.season and info.episode
 
-            def _lookup():
-                found = find_jellyfin_item_by_tmdb_id(host, key, int(info.tmdb_id), info.media_type)
-                if not found:
-                    return None
-                if info.media_type == "tv" and info.season and info.episode:
-                    return find_jellyfin_episode_id(host, key, found["id"], info.season, info.episode)
-                return found["id"]
-
-            item_id = _lookup()
-            if not item_id:
-                # Recién subido y Jellyfin aún no lo indexó: se le pide que
-                # lo haga YA (la serie sola si existe) y se espera a que
-                # aparezca, en vez de rendirse al primer intento.
+            base = find_jellyfin_item_by_tmdb_id(host, key, int(info.tmdb_id), info.media_type)
+            if not base or not base.get("id"):
+                # Ni la serie/película está en Jellyfin: pedir el index y
+                # esperar a que al menos aparezca antes de rendirse al local.
                 _log.info("Abrir en Jellyfin: %r aún no está, se pide indexarlo y se espera", entry.name)
                 self.after(0, lambda: self._set_status(
                     "Jellyfin aún no lo tiene: pidiéndole que lo indexe y esperando...", PENDING_COLOR))
                 request_jellyfin_index(cfg, info)
                 deadline = _time.monotonic() + self._JELLYFIN_PLAY_WAIT_S
-                while not item_id and _time.monotonic() < deadline:
+                while (not base or not base.get("id")) and _time.monotonic() < deadline:
                     _time.sleep(self._JELLYFIN_PLAY_POLL_S)
-                    item_id = _lookup()
-            if not item_id:
-                raise LookupError("no está en Jellyfin todavía")
+                    base = find_jellyfin_item_by_tmdb_id(host, key, int(info.tmdb_id), info.media_type)
+                if not base or not base.get("id"):
+                    raise LookupError("no está en Jellyfin todavía")
+
+            series_or_movie_id = base["id"]
+            target_id = series_or_movie_id
+            episode_pending = False
+            if is_tv_ep:
+                ep = find_jellyfin_episode_id(host, key, series_or_movie_id, info.season, info.episode)
+                if ep:
+                    target_id = ep
+                else:
+                    # La serie está; el episodio recién subido aún no. Abrir la
+                    # serie ya (no caer al local) y pedir el reindexado.
+                    episode_pending = True
+                    _log.info("Abrir en Jellyfin: serie de %r presente pero el %dx%02d aún sin indexar; "
+                              "abro la serie y pido reindexar", entry.name, info.season, info.episode)
+
             import webbrowser
             # Misma URL que "Abrir en Jellyfin": la ficha del item, no el
             # stream directo (ver arriba).
-            webbrowser.open(f"{host}/web/#/details?id={item_id}")
+            webbrowser.open(f"{host}/web/#/details?id={target_id}")
             title = info.title or entry.name
-            self.after(0, lambda: self._set_status(f"Abierto en Jellyfin: {title}",
-                                                   SUCCESS_COLOR))
+            if episode_pending:
+                self.after(0, lambda: self._set_status(
+                    f"El episodio recién subido aún se indexa; abierta la serie en Jellyfin: {title}",
+                    WARNING_COLOR))
+                # El reindexado, después de abrir (ya estamos en un hilo aparte).
+                request_jellyfin_index(cfg, info)
+            else:
+                self.after(0, lambda: self._set_status(f"Abierto en Jellyfin: {title}",
+                                                       SUCCESS_COLOR))
         except Exception as e:
             _log.warning("Abrir en Jellyfin falló para %r: %s", entry.name, e)
             self.after(0, lambda: self._play_local_or_warn(entry))

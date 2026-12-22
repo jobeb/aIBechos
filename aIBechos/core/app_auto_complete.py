@@ -1257,7 +1257,8 @@ class AutoCompleteMixin:
                                           typical_size=typical_size, max_size=max_size,
                                           is_movie=is_movie, expected_year=expected_year,
                                           exclude_hashes=exclude_hashes, score_query=score_query,
-                                          origin=origin, require_castellano=require_castellano)
+                                          origin=origin, require_castellano=require_castellano,
+                                          priority=getattr(self, "_manual_search_priority", None))
         return ok, why, h
 
     def _typical_size_for_series(self, series_name: str, season: int | None = None) -> int | None:

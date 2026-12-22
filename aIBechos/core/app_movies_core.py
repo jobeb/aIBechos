@@ -488,7 +488,8 @@ class MoviesCoreMixin:
                     typical_size=typical_by_season[s], expected_year=year_int,
                     require_castellano=req_cast, score_query=build_amule_query(title, s, e),
                     origin={"tmdb_id": tmdb_id, "media_type": "tv", "title": title,
-                            "season": s, "episode": e})
+                            "season": s, "episode": e},
+                    priority=getattr(self, "_manual_search_priority", None))
             except Exception as ex:
                 ok, why = False, str(ex)[:120]
             if ok:
