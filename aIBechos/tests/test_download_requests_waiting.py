@@ -78,6 +78,26 @@ def test_sin_fuentes_conserva_desde_cuando_espera_y_se_rinde():
     assert out["r1"]["status"] == "failed"
 
 
+def test_sigue_intentando_mas_de_un_ano():
+    # Lo que antes se rendía a los 60 días ahora aguanta más de un año: a los
+    # 90 y a los 300 días sigue esperando; solo se rinde pasada la ventana.
+    now = _now(2026)
+    for dias in (90, 300):
+        out = dr.release(_agotada("2026", waiting_since=now - dias * 86400), "r1",
+                         user="Jose", error="no encontrado", now=now)
+        assert out["r1"]["status"] == "waiting", dias
+    assert dr.SOURCES_GIVE_UP_SECONDS > 365 * 86400
+
+
+def test_peli_del_ano_pasado_tambien_espera_su_ventana():
+    # Con la ventana de más de un año, una peli de hace dos años (el año
+    # pasado del año pasado) todavía entra a esperar fuentes.
+    now = _now(2026)
+    out = dr.release(_agotada("2024"), "r1", user="Jose",
+                     error="no encontrado", now=now)
+    assert out["r1"]["status"] == "waiting"
+
+
 def test_otros_fallos_o_pelis_viejas_o_series_si_fallan():
     now = _now(2026)
     casos = [(_agotada("2026"), "descarga incompleta"),

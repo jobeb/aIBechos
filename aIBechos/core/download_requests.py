@@ -288,9 +288,11 @@ def mark_status(data: dict, req_id: str, status: str, user: str = "",
 #: candidato"): en vez de "failed" vuelve a presolicitada ("waiting",
 #: waiting_reason "sin_fuentes") y la web la devuelve a la cola pasado
 #: retry_at (ver sol_waiting_check). Se deja de esperar a los
-#: SOURCES_GIVE_UP_SECONDS de la primera vez.
+#: SOURCES_GIVE_UP_SECONDS de la primera vez -- más de un año: muchas pelis
+#: tardan meses en aparecer en aMule y la presolicitud debe aguantar todo
+#: ese tiempo reintentándolo, no rendirse a los dos meses.
 SOURCES_RETRY_SECONDS = 2 * 86400
-SOURCES_GIVE_UP_SECONDS = 60 * 86400
+SOURCES_GIVE_UP_SECONDS = 400 * 86400
 #: Errores de "aún no hay de dónde": lo demás (descarga incompleta, fallo
 #: de aMule) es otro problema y sí acaba en "failed".
 _NO_SOURCES_HINTS = ("no encontrado", "sin candidato", "sin resultados")
@@ -298,10 +300,11 @@ _NO_SOURCES_HINTS = ("no encontrado", "sin candidato", "sin resultados")
 
 def should_wait_for_sources(entry: dict, error: str = "", now: float | None = None) -> bool:
     """¿Esta solicitud agotada debe seguir esperando fuentes en vez de
-    fallar? Solo pelis de este año o el anterior (o el piloto de una
-    serie que se presolicitó sin estrenar: recién emitido, aMule suele
-    tardar en tenerlo), sin encontrar nada, y sin pasar de
-    SOURCES_GIVE_UP_SECONDS esperando. Nunca lanza."""
+    fallar? Solo pelis de los últimos años (o el piloto de una serie que se
+    presolicitó sin estrenar: recién emitido, aMule suele tardar en tenerlo),
+    sin encontrar nada, y sin pasar de SOURCES_GIVE_UP_SECONDS esperando (más
+    de un año: así la ventana de reintentos se cumple entera aunque la peli
+    sea del año pasado). Nunca lanza."""
     try:
         if entry.get("replace"):
             return False
@@ -314,7 +317,10 @@ def should_wait_for_sources(entry: dict, error: str = "", now: float | None = No
             return False
         ts = now if now is not None else time.time()
         year = int(str(entry.get("year") or "0")[:4])
-        if year < time.localtime(ts).tm_year - 1:
+        # Este año y los dos anteriores: con la ventana de espera de más de un
+        # año, una peli del año pasado debe poder agotarla entera sin que el
+        # filtro por año la corte antes (antes era solo este año y el anterior).
+        if year < time.localtime(ts).tm_year - 2:
             return False
         since = float(entry.get("waiting_since") or 0)
         return not since or ts - since < SOURCES_GIVE_UP_SECONDS
