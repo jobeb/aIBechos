@@ -44,6 +44,61 @@ _WARNING_COLOR = "#f39c12"
 # seguir separado.
 _FTP_PRESENT_MIN_RATIO = 0.75
 
+#: Por debajo de este parecido, dos series que comparten folder_name se
+#: consideran obras DISTINTAS (no el mismo título en dos idiomas) y la
+#: colisión hay que resolverla -- ver disambiguate_folder_names.
+_SAME_SHOW_MIN_RATIO = 0.60
+
+
+def disambiguate_folder_names(shows) -> int:
+    """shows: lista de (source, dict con al menos "name" y "folder_name").
+
+    Cuando DOS series DISTINTAS acaban con el MISMO folder_name es un fallo
+    real de Jellyfin: dos entradas de serie distintas apuntando al mismo
+    Path. Caso real: "Lois y Clark: Las Nuevas Aventuras de Superman" (1993)
+    y "Superman y Lois" (2021), ambas con Path ".../Superman and Lois", así
+    que las dos se quedaban con folder_name "Superman and Lois". Ese nombre
+    es entonces ambiguo y NO se puede confiar en él: cruzado con el FTP hace
+    que a Lois y Clark le "falten" todos sus episodios (se comparan contra la
+    carpeta de otra serie) y, peor, el borrado manual desde "Episodios que
+    faltan" se dispara sobre esa carpeta ajena -- borraría la serie
+    equivocada.
+
+    folder_name se conserva solo en la serie cuyo nombre mejor casa con la
+    carpeta (la "dueña") y se pone a None en las demás, que así vuelven a
+    emparejarse por título como cualquier serie sin carpeta conocida. Dos
+    entradas del MISMO título (p.ej. el mismo show en dos idiomas, o la misma
+    serie listada por Jellyfin y Plex) NO son una colisión: comparten carpeta
+    de verdad y se dejan las dos. Muta los dicts in situ y devuelve cuántos
+    folder_name se anularon."""
+    by_folder = {}
+    for _source, s in shows:
+        fn = (s.get("folder_name") or "").strip()
+        if fn:
+            by_folder.setdefault(fn.lower(), []).append(s)
+    cleared = 0
+    for group in by_folder.values():
+        if len(group) < 2:
+            continue
+        folder = group[0].get("folder_name") or ""
+        # Dueña: la que más se parece a la carpeta real (empate -> la primera).
+        owner = max(group, key=lambda s: series_similarity(s.get("name", ""), folder))
+        for s in group:
+            if s is owner:
+                continue
+            # Mismo show que la dueña (otro idioma, u otra fuente) -> comparten
+            # carpeta legítimamente, no se toca.
+            if series_similarity(s.get("name", ""), owner.get("name", "")) >= _SAME_SHOW_MIN_RATIO:
+                continue
+            _log.warning(
+                "Episodios que faltan: '%s' y '%s' comparten carpeta '%s' en el "
+                "servidor de medios (Path duplicado) -- se le quita la carpeta a "
+                "'%s' para no cruzarla ni borrarla por error",
+                s.get("name"), owner.get("name"), folder, s.get("name"))
+            s["folder_name"] = None
+            cleared += 1
+    return cleared
+
 
 class MissingEpScanMixin:
 
@@ -201,6 +256,11 @@ class MissingEpScanMixin:
         if self.config_data.get("plex_enabled"):
             _add_shows("plex", get_plex_series(
                 self.config_data.get("plex_host", ""), self.config_data.get("plex_token", "")))
+
+        # Dos series distintas con el mismo folder_name (Path duplicado en
+        # Jellyfin) hacen que a una le "falte todo" y que el borrado apunte a
+        # la carpeta de la otra -- desambiguar antes de cruzar nada.
+        disambiguate_folder_names(shows)
 
         # Datos de visionado (veces reproducida, última vez) para la
         # puntuación de tendencia -- una sola llamada por servidor (igual
@@ -1198,6 +1258,20 @@ class MissingEpScanMixin:
             tmdb_id = item["tmdb_id"]
             name = item.get("name") or name
             folder_name = item.get("folder_name", folder_name)   # Plex no lo trae, se conserva el de antes
+            # El reescaneo individual solo ve ESTA serie, así que no detectaría
+            # por sí mismo un folder_name ambiguo (dos series con el mismo Path
+            # en Jellyfin). Se comprueba contra el resto de la caché para no
+            # volver a meter aquí el folder_name que el escaneo completo ya
+            # desambiguó (ver disambiguate_folder_names) -- si no, reescanear
+            # "Lois y Clark" sola le devolvería la carpeta de "Superman y Lois".
+            if folder_name:
+                others = [("c", {"name": e.get("name", ""), "folder_name": e.get("folder_name")})
+                          for k, e in load_cache().items()
+                          if k != "_meta" and isinstance(e, dict)
+                          and e.get("server_id") != server_id and e.get("folder_name")]
+                probe = {"name": name, "folder_name": folder_name}
+                disambiguate_folder_names([("now", probe)] + others)
+                folder_name = probe["folder_name"]
 
         details = self.tmdb.get_tv_details(tmdb_id)
         first_air_date = details.get("first_air_date", "") or ""

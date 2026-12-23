@@ -58,6 +58,16 @@ class AppContext(QObject):
         self._last_sync = {}
         self._ftp_dir_cache = {}       # raíz FTP -> carpetas, vive lo que dure la sesión
         self._ftp_dir_lock = threading.Lock()
+        # Cortafuegos anti-baneo: si un connect falla por usuario/contraseña
+        # incorrectos, se pausan los siguientes connects (sobre todo los de
+        # fondo: espacio libre, datos compartidos, escaneos, autocompletado)
+        # para no martillear el servidor con la credencial mala -- es justo
+        # eso lo que hace que el NAS banee la IP por "contraseñas erróneas", y
+        # con ella se cae también FileZilla, que sale por la misma IP. Se
+        # suelta al guardar la conexión en Ajustes o al reintentar a mano
+        # (ver new_ftp_client / _ftp_guard_* / clear_ftp_auth_block).
+        self._ftp_auth_block = None
+        self._ftp_auth_lock = threading.Lock()
 
     # ── Barra de estado ──
 
@@ -71,7 +81,57 @@ class AppContext(QObject):
     # ── FTP ──
 
     def new_ftp_client(self):
-        return make_client(self.config.get("ftp_protocol", "ftp"))
+        client = make_client(self.config.get("ftp_protocol", "ftp"))
+        # Cablear el cortafuegos anti-baneo en el ÚNICO factory -- así cubre
+        # los ~50 sitios que conectan (y AutoWatcher, que recibe este mismo
+        # factory como ftp_factory) sin tocar ninguno.
+        client._preflight = self._ftp_guard_preflight
+        client._on_auth_fail = self._ftp_guard_auth_fail
+        return client
+
+    #: Pasado este tiempo desde el último rechazo de credenciales se permite
+    #: UN reintento (si vuelve a fallar, se rearma): así un fallo puntual se
+    #: cura solo y, aun con la contraseña mal, se martillea como mucho una vez
+    #: cada cuarto de hora en vez de en cada ciclo de fondo.
+    _AUTH_BLOCK_RETRY_AFTER = 900   # s
+
+    def _ftp_guard_preflight(self):
+        """Motivo por el que NO conectar ahora (una conexión anterior falló
+        por credenciales y seguimos pausados), o None para conectar."""
+        with self._ftp_auth_lock:
+            blk = self._ftp_auth_block
+            if blk is None:
+                return None
+            if time.time() - blk.get("ts", 0) >= self._AUTH_BLOCK_RETRY_AFTER:
+                # Ventana cumplida: se deja pasar un reintento. Si vuelve a
+                # fallar, _ftp_guard_auth_fail lo rearma con ts nuevo.
+                self._ftp_auth_block = None
+                return None
+        return ("Conexión en pausa: la última vez el servidor rechazó usuario o "
+                "contraseña. Corrígelos en Ajustes → Conexión (y desbloquea tu "
+                "IP en el servidor si quedó bloqueada).")
+
+    def _ftp_guard_auth_fail(self, host):
+        """Lo llama el cliente tras un fallo de AUTENTICACIÓN (no un fallo de
+        red): arma el pestillo para que no se vuelva a intentar hasta que el
+        usuario corrija la contraseña."""
+        with self._ftp_auth_lock:
+            first = self._ftp_auth_block is None
+            self._ftp_auth_block = {"ts": time.time(), "host": host}
+        if first:
+            _log.warning("Conexión pausada: el servidor rechazó las credenciales "
+                         "(host=%s) -- no se reintenta hasta corregirlas", host)
+            self.set_status(
+                "Conexión pausada: usuario o contraseña del servidor incorrectos "
+                "-- corrígelos en Ajustes → Conexión", ERROR_COLOR)
+
+    def clear_ftp_auth_block(self) -> bool:
+        """Suelta el pestillo (al guardar la conexión o reintentar a mano).
+        Devuelve True si estaba armado."""
+        with self._ftp_auth_lock:
+            was = self._ftp_auth_block is not None
+            self._ftp_auth_block = None
+        return was
 
     def connect_ftp(self):
         """Conexión propia y nueva (nunca compartida entre hilos), o None si

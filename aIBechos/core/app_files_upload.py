@@ -1348,7 +1348,12 @@ class FilesUploadMixin:
 
         pool = []
         connect_error = ""
-        for _ in range(parallel):
+        for i in range(parallel):
+            if i:
+                # Escalonar la apertura: abrir varias conexiones SSH de golpe
+                # es lo que un fail2ban/MaxStartups puede tomar por un ataque y
+                # banear la IP. 0.4 s entre cada una las reparte sin que se note.
+                _time.sleep(0.4)
             c = self._new_ftp_client()
             ok, msg = c.connect(host, port, user, password, use_tls)
             if ok:

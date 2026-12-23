@@ -4,7 +4,38 @@ punta con un host falso (sin red, sin FTP, caché en memoria)."""
 
 import core.media_server_refresh as msr
 import core.missing_episodes_cache as mec
-from core.missing_ep_scan import MissingEpScanMixin
+from core.missing_ep_scan import MissingEpScanMixin, disambiguate_folder_names
+
+
+def test_disambiguate_folder_name_colision_jellyfin():
+    # Caso real: dos series DISTINTAS con el mismo Path en Jellyfin acaban con
+    # el mismo folder_name. La dueña (la que se parece a la carpeta) lo
+    # conserva; la otra lo pierde para no cruzarse/borrarse por error.
+    lois = {"name": "Lois y Clark: Las Nuevas Aventuras de Superman",
+            "folder_name": "Superman and Lois"}
+    superman = {"name": "Superman y Lois", "folder_name": "Superman and Lois"}
+    cleared = disambiguate_folder_names([("jellyfin", lois), ("jellyfin", superman)])
+    assert cleared == 1
+    assert superman["folder_name"] == "Superman and Lois"   # la dueña
+    assert lois["folder_name"] is None                       # la impostora
+
+
+def test_disambiguate_no_toca_mismo_show_en_dos_idiomas():
+    # El mismo título en dos carpetas/idiomas comparte carpeta de verdad: no
+    # es una colisión y ninguna pierde su folder_name.
+    a = {"name": "Miraculous: Las aventuras de Ladybug", "folder_name": "Ladybug"}
+    b = {"name": "Prodigiosa: Las aventuras de Ladybug", "folder_name": "Ladybug"}
+    cleared = disambiguate_folder_names([("jellyfin", a), ("plex", b)])
+    assert cleared == 0
+    assert a["folder_name"] == "Ladybug" and b["folder_name"] == "Ladybug"
+
+
+def test_disambiguate_sin_colision_no_hace_nada():
+    a = {"name": "Serie A", "folder_name": "Serie A"}
+    b = {"name": "Serie B", "folder_name": "Serie B"}
+    c = {"name": "Serie C", "folder_name": ""}
+    assert disambiguate_folder_names([("jellyfin", a), ("jellyfin", b), ("jellyfin", c)]) == 0
+    assert a["folder_name"] == "Serie A" and b["folder_name"] == "Serie B"
 
 
 class _Tmdb:

@@ -726,6 +726,14 @@ class SettingsCoreMixin:
         self.book_client.set_api_key(data.get("google_books_api_key", cfg("google_books_api_key", "")))
         if self._watcher and self._watcher.running and "poll_interval" in data:
             self._watcher.poll_interval = data["poll_interval"]
+        # Si el usuario tocó la conexión (p.ej. corrigió la contraseña), soltar
+        # el cortafuegos anti-baneo para que se vuelva a intentar conectar.
+        if any(k in data for k in ("ftp_host", "ftp_port", "ftp_user",
+                                   "ftp_password", "ftp_protocol", "ftp_use_tls")):
+            try:
+                self.ctx.clear_ftp_auth_block()
+            except Exception:
+                pass
         self._invalidate_missing_ep_detail_frames()
         self._set_status("✓ Configuración guardada", SUCCESS_COLOR)
         return data

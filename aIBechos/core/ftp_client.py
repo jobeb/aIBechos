@@ -56,8 +56,36 @@ class FTPClient:
         self.user = ""
         self.password = ""
         self.use_tls = False
+        self.auth_failed = False
+        # Ganchos opcionales del cortafuegos anti-baneo, puestos por el factory
+        # (AppContext.new_ftp_client). Sin ellos el cliente funciona igual que
+        # siempre (tests, usos sueltos): _preflight() -> motivo(str) para NO
+        # conectar o None; _on_auth_fail(host) tras un rechazo de credenciales.
+        self._preflight = None
+        self._on_auth_fail = None
+
+    def _guard_preflight(self):
+        if self._preflight:
+            try:
+                return self._preflight()
+            except Exception:
+                return None
+        return None
+
+    def _note_auth_fail(self):
+        self.auth_failed = True
+        if self._on_auth_fail:
+            try:
+                self._on_auth_fail(self.host)
+            except Exception:
+                pass
 
     def connect(self, host: str, port: int, user: str, password: str, use_tls: bool = False) -> tuple[bool, str]:
+        self.host = host
+        blocked = self._guard_preflight()
+        if blocked:
+            self.ftp = None
+            return False, blocked
         try:
             self.host = host
             self.port = port
@@ -95,6 +123,10 @@ class FTPClient:
             return True, f"Conectado a {host}"
         except ftplib.all_errors as e:
             self.ftp = None
+            # Un 530 es "login incorrect" -- credenciales, no red. Arma el
+            # pestillo para no seguir reintentando con la contraseña mala.
+            if isinstance(e, ftplib.error_perm) and str(e).strip().startswith("530"):
+                self._note_auth_fail()
             return False, f"Error FTP: {_err_text(e)}"
         except OSError as e:
             self.ftp = None

@@ -44,6 +44,12 @@ class DiagnosticsMixin:
         cfg = self.config_data
 
         def _ftp_probe():
+            # El test existe justo para probar credenciales: soltar el pestillo
+            # anti-baneo para que conecte de verdad (si fallan, se rearma solo).
+            try:
+                self.ctx.clear_ftp_auth_block()
+            except Exception:
+                pass
             client = self._new_ftp_client()
             ok, msg = client.connect(cfg.get("ftp_host", ""), cfg.get("ftp_port", 21),
                                      cfg.get("ftp_user", ""), cfg.get("ftp_password", ""),

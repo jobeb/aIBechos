@@ -143,6 +143,12 @@ class SFTPClient(FTPClient):
 
         Se acepta en la firma para que esta clase sea intercambiable con
         FTPClient sin tocar ninguno de los sitios que la instancian."""
+        self.host = host
+        blocked = self._guard_preflight()
+        if blocked:
+            self._ssh = None
+            self.sftp = None
+            return False, blocked
         try:
             import paramiko
         except ImportError:
@@ -180,6 +186,15 @@ class SFTPClient(FTPClient):
             return True, f"Conectado a {host} por SFTP"
         except Exception as e:
             self.disconnect()
+            try:
+                import paramiko
+                if isinstance(e, paramiko.AuthenticationException):
+                    # Credenciales, no red: arma el pestillo para no seguir
+                    # reintentando con la contraseña mala (y que el servidor
+                    # no banee la IP por "contraseñas erróneas").
+                    self._note_auth_fail()
+            except ImportError:
+                pass
             return False, f"Error SFTP: {self._explain(e)}"
 
     @staticmethod
