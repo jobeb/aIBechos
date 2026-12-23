@@ -195,6 +195,11 @@ DEFAULTS = {
     # Descargar e instalar sola la versión nueva (core/self_update.py) y
     # reiniciarse, sin preguntar. Apagado: solo avisa, como antes.
     "auto_update": True,
+    # Al abrir la app, reanudar sola las subidas que quedaron a medias al
+    # cerrar (se retoman donde se quedaron, sin repetir lo ya subido; ver
+    # FilesUploadMixin._resume_interrupted_uploads). Apagado: la fila se
+    # queda con su progreso y reanudas tú pulsando "Subir".
+    "resume_uploads_on_startup": True,
     # Última versión que la actualización automática intentó instalar. Si
     # al arrancar seguimos por debajo de ella, falló: no se reintenta sola
     # (ver SettingsCoreMixin._start_auto_update).
@@ -288,6 +293,11 @@ DEFAULTS = {
     "missing_ep_hide_ai_dismissed": False,
     "missing_ep_hide_no_dub": False,
     "missing_ep_pin_favorites": True,
+    # "Ver también los que ya están": apagado de fábrica (la pestaña lista solo
+    # lo que FALTA). Al encenderlo, dentro de cada serie visible se muestran
+    # también los episodios ya estrenados que están en el servidor (en gris),
+    # con sus botones ⬇/🔍 para volver a bajarlos y "repararlos".
+    "missing_ep_show_present": False,
     # "Ocultar completas": activado de fábrica (comportamiento de siempre --
     # la tabla solo lista series con huecos). Al apagarlo se añaden a la
     # lista las series del servidor que NO tienen ningún hueco, sacadas de

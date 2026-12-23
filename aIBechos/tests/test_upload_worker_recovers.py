@@ -33,6 +33,7 @@ class _Host(FilesUploadMixin):
         self._upload_current_remote = "x"
         self.status_msgs = []
         self.restored = False
+        self.released = None
 
     def after(self, _ms, fn):
         fn()
@@ -44,11 +45,13 @@ class _Host(FilesUploadMixin):
         self.restored = True
 
     def _release_manual_entries(self, entries):
-        pass
+        # Se guarda lo recibido para comprobar que llega la cola REAL, no [].
+        self.released = list(entries)
 
 
 def test_excepcion_en_el_worker_recupera_el_estado():
     h = _Host()
+    pendiente = h._upload_queue[0]
 
     def boom():
         raise RuntimeError("pool explotó")
@@ -62,6 +65,9 @@ def test_excepcion_en_el_worker_recupera_el_estado():
     assert h._upload_skip_of == {}
     assert h.restored, "se restauran los botones de las filas"
     assert any("error" in m.lower() for m in h.status_msgs)
+    # La reserva se suelta ANTES de vaciar la cola: debe recibir la entrada
+    # pendiente, no una lista vacía (si no, quedaría vetada al automático).
+    assert h.released == [pendiente]
 
 
 def test_worker_que_termina_bien_no_dispara_recuperacion():

@@ -223,6 +223,9 @@ class MainWindow(QMainWindow):
         self._tab_widgets["files"].refresh_table()
         QTimer.singleShot(3000, self.refresh_ftp_space)
         self._ftp_space_timer.start()
+        # Reanudar solas las subidas que quedaron a medias al cerrar (tras el
+        # primer vistazo al espacio libre; ver _resume_interrupted_uploads).
+        QTimer.singleShot(4000, host._resume_interrupted_uploads)
         QTimer.singleShot(2300, self.ctx.sync_missing_episodes)
         QTimer.singleShot(2400, self.host._sync_missing_movies_from_ftp)
         QTimer.singleShot(400, self._restore_auto_watcher)

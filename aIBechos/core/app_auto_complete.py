@@ -168,6 +168,10 @@ class AutoCompleteMixin:
                     self.after(0, lambda: self._apply_synced_auto_series(merged, on_done))
             finally:
                 own_ftp.disconnect()
+        if hasattr(self, "_run_tracked"):
+            worker = (lambda w=worker: self._run_tracked(
+                "shared:auto_series", "Datos compartidos",
+                "estado del autocompletado ⚡", "🔖", w))
         threading.Thread(target=worker, daemon=True).start()
 
     def _auto_complete_series(self) -> set:

@@ -228,8 +228,10 @@ class WatchSyncCoreMixin:
             return
         _log.info("Sincronización programada: iniciando (%d usuario(s) emparejado(s))", len(mappings))
         try:
-            actions, failed_users = self._watch_sync_collect_actions(mappings)
-            ok, fail = self._watch_sync_apply(actions) if actions else (0, 0)
+            with self._activity_task("watch_sync", "Sincronización de visionado",
+                                     "Plex ↔ Jellyfin", icon="🔁"):
+                actions, failed_users = self._watch_sync_collect_actions(mappings)
+                ok, fail = self._watch_sync_apply(actions) if actions else (0, 0)
         except Exception:
             _log.exception("Sincronización programada: fallo inesperado")
             return

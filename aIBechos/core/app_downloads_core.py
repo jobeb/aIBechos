@@ -9,6 +9,7 @@ from core.amule_search import build_amule_query
 from core.api_client import detect_episode
 from core.applog import get_logger
 from core.ec_client import EcAuthError, EcClient, EcConnectionError
+from core.fmt import fmt_eta
 
 _log = get_logger("aIBechos.gui", "app.log")
 
@@ -48,20 +49,11 @@ class DownloadsCoreMixin:
 
     def _eta_for_download(self, d: dict) -> str:
         try:
-            speed = d.get("speed",0) or 0
+            speed = d.get("speed", 0) or 0
             if speed <= 0:
                 return "—"
-            remain = max(0, d.get("size_full",0) - d.get("size_done",0))
-            secs = int(remain / speed) if speed else 0
-            if secs <= 0:
-                return "—"
-            if secs < 60:
-                return f"{secs}s"
-            if secs < 3600:
-                return f"{secs//60}m {secs%60}s"
-            h = secs//3600
-            m = (secs%3600)//60
-            return f"{h}h {m}m"
+            remain = max(0, d.get("size_full", 0) - d.get("size_done", 0))
+            return fmt_eta(remain / speed)
         except Exception:
             return "—"
 

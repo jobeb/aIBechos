@@ -428,6 +428,9 @@ def auto_download(config, ec_lock, query: str, search_type: str | None = None,
                 return False, "cancelado", "", ""
             _log.info("auto_download: %r sigue tras agotar la espera por la búsqueda manual", query)
     ec = ec_client_from_config(config)
+    bg_marked = priority is not None
+    if bg_marked:
+        priority.enter_background()
     try:
         with ec_lock:
             try:
@@ -496,6 +499,8 @@ def auto_download(config, ec_lock, query: str, search_type: str | None = None,
                 _log.warning("auto_download: fallo inesperado en %r: %s", query, e)
                 return False, f"aMule: {e}", "", ""
     finally:
+        if bg_marked:
+            priority.exit_background()
         try:
             ec.close()
         except Exception:

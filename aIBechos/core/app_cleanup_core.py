@@ -265,8 +265,11 @@ class CleanupCoreMixin:
                                     "Borrado manual desde Episodios que faltan")
         if not dlg.result:
             return
-        threading.Thread(target=self._delete_missing_ep_series_worker,
-                         args=(r, ftp_path, size_bytes), daemon=True).start()
+        threading.Thread(
+            target=self._run_tracked,
+            args=(f"cleanup:{ftp_path}", "Liberar espacio", f"Borrando {r['name']}", "🧹",
+                  self._delete_missing_ep_series_worker, r, ftp_path, size_bytes),
+            daemon=True).start()
 
     def _delete_missing_ep_series_worker(self, r: dict, ftp_path: str, size_bytes: int):
         own_ftp = self._new_ftp_client()
@@ -1201,12 +1204,14 @@ class CleanupCoreMixin:
         self._set_status(f"Buscando versión ligera de '{filename[:50]}'…", PENDING_COLOR)
 
         def worker():
-            try:
-                ok, motivo, _h = self._auto_amule_download_series(
-                    query, typical_size=target, max_size=int(size * 0.85),
-                    is_movie=is_movie, expected_year=year)
-            except Exception as e:
-                ok, motivo = False, str(e)
+            with self._activity_task(f"slim:{filename}", "Adelgazar (versión ligera)",
+                                     filename, "🧹"):
+                try:
+                    ok, motivo, _h = self._auto_amule_download_series(
+                        query, typical_size=target, max_size=int(size * 0.85),
+                        is_movie=is_movie, expected_year=year)
+                except Exception as e:
+                    ok, motivo = False, str(e)
             def _apply():
                 if button is not None:
                     try:
@@ -1260,20 +1265,22 @@ class CleanupCoreMixin:
 
         def worker():
             done, failed = 0, 0
-            for d, query, year in planned:
-                try:
-                    ok, motivo, _h = self._auto_amule_download_series(
-                        query, typical_size=d["target"], max_size=int(d["size"] * 0.85),
-                        is_movie=is_movie, expected_year=year)
-                except Exception as e:
-                    ok, motivo = False, str(e)
-                if ok:
-                    self._record_slim_replacement(
-                        item, d["name"], d["size"], d.get("folder") or item.ftp_path, query)
-                    done += 1
-                else:
-                    _log.warning("Adelgazar %s: query %r falló: %s", d["name"], query, motivo)
-                    failed += 1
+            with self._activity_task(f"slim_many:{id(item)}", "Adelgazar (versión ligera)",
+                                     f"{label}: {len(planned)} búsqueda(s)", "🧹"):
+                for d, query, year in planned:
+                    try:
+                        ok, motivo, _h = self._auto_amule_download_series(
+                            query, typical_size=d["target"], max_size=int(d["size"] * 0.85),
+                            is_movie=is_movie, expected_year=year)
+                    except Exception as e:
+                        ok, motivo = False, str(e)
+                    if ok:
+                        self._record_slim_replacement(
+                            item, d["name"], d["size"], d.get("folder") or item.ftp_path, query)
+                        done += 1
+                    else:
+                        _log.warning("Adelgazar %s: query %r falló: %s", d["name"], query, motivo)
+                        failed += 1
             def _apply():
                 self._set_status(f"Adelgazar {label}: {done} lanzada(s), {failed} sin ligera "
                                  "(los gordos sin ligera no se tocan).",

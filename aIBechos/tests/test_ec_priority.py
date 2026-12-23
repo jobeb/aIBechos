@@ -64,6 +64,40 @@ def test_wait_se_rinde_tras_el_tope():
 
 # ── integración con auto_download ──
 
+def test_background_active_cuenta_entradas_y_salidas():
+    p = ManualSearchPriority()
+    assert p.background_active() is False
+    p.enter_background()
+    assert p.background_active() is True
+    p.enter_background()      # dos de fondo a la vez
+    p.exit_background()
+    assert p.background_active() is True
+    p.exit_background()
+    assert p.background_active() is False
+    p.exit_background()       # de más no baja de cero
+    assert p.background_active() is False
+
+
+def test_auto_download_marca_background_mientras_busca(monkeypatch):
+    """auto_download de fondo marca background_active mientras toca aMule y lo
+    suelta al terminar -- lo que mira la pestaña Descargas para avisar."""
+    monkeypatch.setattr(ad, "download_space_ok", lambda cfg: (True, 10 ** 12, 0))
+    p = ManualSearchPriority()
+    seen = {}
+
+    class _FakeEc:
+        def connect(self): pass
+        def iter_search(self, *a, **k):
+            seen["bg_durante"] = p.background_active()
+            return iter([])
+        def close(self): pass
+
+    monkeypatch.setattr(ad, "ec_client_from_config", lambda cfg: _FakeEc())
+    ad.auto_download({}, threading.Lock(), "algo", priority=p)
+    assert seen["bg_durante"] is True        # marcado mientras buscaba
+    assert p.background_active() is False     # liberado al terminar
+
+
 def test_auto_download_de_fondo_cede_a_la_manual(monkeypatch):
     """Con una búsqueda manual activa y el worker cancelado, auto_download no
     abre conexión EC: devuelve 'cancelado' sin tocar aMule."""

@@ -37,6 +37,76 @@ class UnsavedSettingsDialog(_ChoiceDialog):
                       ("Seguir aquí", None, None)])
 
 
+class DiagnosticsDialog(QDialog):
+    """Diagnóstico de conexión: comprueba de un vistazo si responden TMDB, el
+    servidor FTP/SFTP, Jellyfin, Plex y aMule (ver core/app_diagnostics.py).
+    Cada comprobación se pinta en cuanto termina."""
+
+    _ICON = {"ok": "✅", "fail": "❌", "skip": "—"}
+
+    def __init__(self, parent, host):
+        super().__init__(parent)
+        self.host = host
+        self.setWindowTitle("Diagnóstico de conexión")
+        self.setModal(True)
+        self.resize(500, 320)
+        lay = QVBoxLayout(self)
+        intro = QLabel("Comprueba si responden los servicios de los que depende la app "
+                       "y por qué fallan, sin tener que mirar el registro.")
+        intro.setWordWrap(True)
+        intro.setStyleSheet(f"color: {theme.PENDING_COLOR};")
+        lay.addWidget(intro)
+        self.status = QLabel("")
+        self.status.setStyleSheet("font-weight: bold;")
+        lay.addWidget(self.status)
+        self._rows = QVBoxLayout()
+        lay.addLayout(self._rows)
+        lay.addStretch(1)
+        bf = QHBoxLayout()
+        self.again = QPushButton("🔄 Volver a comprobar")
+        self.again.clicked.connect(self._run)
+        close = QPushButton("Cerrar")
+        close.clicked.connect(self.accept)
+        bf.addWidget(self.again)
+        bf.addStretch(1)
+        bf.addWidget(close)
+        lay.addLayout(bf)
+        self._run()
+
+    def _clear_rows(self):
+        while self._rows.count():
+            it = self._rows.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.deleteLater()
+
+    def _run(self):
+        self._clear_rows()
+        self.again.setEnabled(False)
+        self.status.setText("Comprobando…")
+        self.status.setStyleSheet(f"color: {theme.PENDING_COLOR}; font-weight: bold;")
+        self.host._run_diagnostics(on_each=self._on_each, on_done=self._on_done)
+
+    def _on_each(self, r):
+        lbl = QLabel(f"{self._ICON.get(r.status, '•')}  {r.name}: {r.detail}")
+        lbl.setWordWrap(True)
+        color = (theme.SUCCESS_COLOR if r.status == "ok"
+                 else theme.ERROR_COLOR if r.status == "fail" else theme.PENDING_COLOR)
+        lbl.setStyleSheet(f"color: {color};")
+        self._rows.addWidget(lbl)
+
+    def _on_done(self, results):
+        from core.diagnostics import worst_status
+        self.again.setEnabled(True)
+        w = worst_status(results)
+        text, color = {"ok": ("Todo responde ✅", theme.SUCCESS_COLOR),
+                       "fail": ("Hay algún problema ❌", theme.ERROR_COLOR),
+                       "skip": ("Nada configurado para comprobar", theme.PENDING_COLOR)}.get(
+            w, ("", theme.PENDING_COLOR))
+        self.status.setText(text)
+        self.status.setStyleSheet(f"color: {color}; font-weight: bold;")
+
+
 class LearnedTermsDialog(QDialog):
     """Ver/añadir/quitar los términos que el fallback de IA ha aprendido a
     quitar de los nombres (core/learned_terms.py)."""

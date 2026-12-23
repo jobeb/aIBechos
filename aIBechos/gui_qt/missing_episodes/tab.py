@@ -49,6 +49,7 @@ _SWITCHES = [
     ("missing_ep_hide_no_dub", "Ocultar sin doblaje ES", False),
     ("missing_ep_hide_ai_dismissed", "Ocultar descartados por IA", False),
     ("missing_ep_show_ignored", "Mostrar ignoradas", False),
+    ("missing_ep_show_present", "Ver también los que ya están", False),
 ]
 
 
@@ -146,6 +147,11 @@ class MissingEpisodesTab(QWidget):
                 cb.setContextMenuPolicy(Qt.CustomContextMenu)
                 cb.customContextMenuRequested.connect(lambda _p: self._show_dub_hidden())
                 cb.setToolTip("Clic derecho: ver qué series quedan ocultas por esto y por qué")
+            if key == "missing_ep_show_present":
+                cb.setToolTip("Dentro de cada serie, muestra también los episodios que YA están "
+                              "en el servidor (en verde, con ✓), con sus botones ⬇/🔍 para volver "
+                              "a bajarlos y repararlos.\nPara reparar una serie SIN huecos, quita "
+                              "además \"Ocultar completas\".")
         root.addLayout(filters)
 
         self.status_lbl = QLabel("Sin comprobar todavía")
@@ -300,6 +306,9 @@ class MissingEpisodesTab(QWidget):
         current = self.side.current_row()
         scroll = self.view.verticalScrollBar().value()
         rows = self._visible_rows()
+        # Antes de resetear el modelo: si está activo "ver también los que ya
+        # están", los hijos de cada serie se construirán con los presentes.
+        self.model._show_present = self._flag("missing_ep_show_present")
         self.model.set_rows(rows, self._dub_cache)
         self._restore_expanded(expanded)
         if current is not None:
@@ -578,7 +587,7 @@ class MissingEpisodesTab(QWidget):
             link = (self.config.get(config_key, []) or [])[int(i)]
             variables = {"serie": r["name"], "tmdb_id": r["tmdb_id"], "temporada": node.season}
             if node.kind == "episode":
-                season, ep, title, name, _air = node.line
+                season, ep, title, name, _air, _present = node.line
                 variables.update(episodio=ep, titulo=title, nombre_archivo=name)
             self.side.open_link_with_ruta(link.get("url_template", ""), variables, r,
                                           link.get("background", False))
@@ -1116,6 +1125,9 @@ class MissingEpisodesTab(QWidget):
         self._cancel_event = threading.Event()
         cancel = self._cancel_event
         self._set_scanning_ui(True)
+        if self.host is not None:
+            self.host._activity_begin("dub_check", "Comprobando doblaje",
+                                      "eldoblaje / IA", "🗣")
 
         def worker():
             try:
@@ -1131,6 +1143,8 @@ class MissingEpisodesTab(QWidget):
     def _finish_dub_check(self, updates: dict):
         self._scanning = False
         self._set_scanning_ui(False)
+        if self.host is not None:
+            self.host._activity_end("dub_check")
         mer.merge_dub_updates(self._dub_cache, updates)
         from core.spanish_dub_cache import save_cache
         save_cache(self._dub_cache)

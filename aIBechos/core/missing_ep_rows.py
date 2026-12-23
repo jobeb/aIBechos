@@ -388,28 +388,72 @@ def sort_key_fn(key: str):
 
 # ── Textos derivados ──
 
-def episode_lines(r: dict, tv_template: str) -> list:
-    """(temporada, episodio, título, nombre_archivo, fecha) por episodio que
-    falta -- el nombre sigue la plantilla de TV del usuario."""
+def _is_aired(air_date) -> bool:
+    """¿El episodio ya se estrenó? True si *air_date* ("YYYY-MM-DD") es hoy o
+    anterior. Sin fecha válida -> False: no se puede afirmar que exista, así
+    que no se marca como "presente" (expected trae también episodios que aún
+    no han salido, ver episode_lines)."""
+    if not air_date:
+        return False
+    try:
+        d = datetime.datetime.strptime(str(air_date)[:10], "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        return False
+    return d <= datetime.date.today()
+
+
+def episode_lines(r: dict, tv_template: str, show_present: bool = False) -> list:
+    """(temporada, episodio, título, nombre_archivo, fecha, presente) por
+    episodio -- el nombre sigue la plantilla de TV del usuario.
+
+    Con *show_present* False (por defecto) solo los episodios que FALTAN, con
+    presente=False (comportamiento de siempre). Con *show_present* True, además
+    de los que faltan se listan los que YA ESTÁN en el servidor (presente=True)
+    para poder repararlos: son los episodios de ``expected_episodes`` que ya se
+    estrenaron (fecha <= hoy) y no están en ``missing``. Los aún no estrenados
+    no se listan (``expected`` incluye episodios futuros, que no están ni en el
+    servidor ni cuentan como que falten)."""
     from core.api_client import MediaInfo
     from core.renamer import build_new_name
     episode_titles = r.get("episode_titles") or {}
     episode_air_dates = r.get("episode_air_dates") or {}
+    missing = r.get("missing") or {}
+
+    def _mk(season, ep, present):
+        title = episode_titles.get(season, {}).get(ep, "")
+        air_date = episode_air_dates.get(season, {}).get(ep, "")
+        info = MediaInfo(tmdb_id=r["tmdb_id"], media_type="tv", title=r["name"],
+                         original_title=r["name"], year="", season=season,
+                         episode=ep, episode_title=title)
+        try:
+            name = build_new_name(info, tv_template, ext=".mkv")
+        except ValueError:
+            name = f"T{season}E{ep:02d}"
+        else:
+            name = name.rsplit(".", 1)[0]   # quitar la extensión ficticia
+        return (season, ep, title, name, air_date, present)
+
     lines = []
-    for season in sorted(r["missing"]):
-        for ep in r["missing"][season]:
-            title = episode_titles.get(season, {}).get(ep, "")
-            air_date = episode_air_dates.get(season, {}).get(ep, "")
-            info = MediaInfo(tmdb_id=r["tmdb_id"], media_type="tv", title=r["name"],
-                             original_title=r["name"], year="", season=season,
-                             episode=ep, episode_title=title)
+    if not show_present:
+        for season in sorted(missing):
+            for ep in missing[season]:
+                lines.append(_mk(season, ep, False))
+        return lines
+
+    expected = r.get("expected_episodes") or {}
+    for season in sorted(set(expected) | set(missing)):
+        miss = set(missing.get(season) or [])
+        dates = episode_air_dates.get(season, {})
+        exp_eps = set()
+        for e in (expected.get(season) or []):
             try:
-                name = build_new_name(info, tv_template, ext=".mkv")
-            except ValueError:
-                name = f"T{season}E{ep:02d}"
-            else:
-                name = name.rsplit(".", 1)[0]   # quitar la extensión ficticia
-            lines.append((season, ep, title, name, air_date))
+                exp_eps.add(int(e))
+            except (TypeError, ValueError):
+                pass
+        # Presentes: estrenados y no faltantes. Se muestran faltantes ∪ presentes.
+        present_eps = {e for e in exp_eps if e not in miss and _is_aired(dates.get(e))}
+        for ep in sorted(miss | present_eps):
+            lines.append(_mk(season, ep, ep not in miss))
     return lines
 
 
@@ -423,9 +467,14 @@ def row_summary(r: dict, dub_cache: dict) -> tuple:
     has_warning = (bool(r.get("split_seasons")) or bool(r.get("unknown_seasons"))
                    or bool(r.get("absolute_numbering")))
     if n_missing:
-        summary = f"{n_missing} episodio{'s' if n_missing != 1 else ''}"
+        summary = f"faltan {n_missing} episodio{'s' if n_missing != 1 else ''}"
         if n_seasons > 1:
             summary += f" ({n_seasons} temporadas)"
+        # Cuántos SÍ están ya en el servidor, para ver el estado de un vistazo
+        # sin desplegar la serie ("faltan 3 · 18 en el servidor").
+        n_have = sum((r.get("server_season_counts") or r.get("present_season_counts") or {}).values())
+        if n_have:
+            summary += f" · {n_have} en el servidor"
     elif r.get("unknown_seasons"):
         summary = "Posible ID equivocado"
     else:
@@ -470,9 +519,18 @@ def row_warnings(r: dict) -> list:
                    "temporada algo que Netflix publicó en dos partes")
     if r.get("unknown_seasons"):
         seasons_txt = ", ".join(f"T{s}" for s in sorted(r["unknown_seasons"]))
+        counts = r.get("present_season_counts") or r.get("server_season_counts") or {}
+        n_srv_seasons = len(counts)
+        n_srv_eps = sum(counts.values())
+        n_tmdb_seasons = len(r.get("expected_episodes") or {})
+        detalle = ""
+        if n_srv_seasons and n_tmdb_seasons:
+            detalle = (f" El servidor muestra {n_srv_seasons} temporada(s) ({n_srv_eps} episodios) "
+                       f"y TMDB solo {n_tmdb_seasons} para este ID.")
         out.append(f"⚠ Tu servidor tiene la {seasons_txt} pero TMDB no la tiene registrada para "
                    "esta serie -- es muy probable que el ID de TMDB emparejado en Jellyfin/Plex "
-                   "sea el equivocado. Revisa la identificación de esta serie en el propio servidor.")
+                   f"sea el equivocado (otra serie con ese nombre).{detalle} Revisa la "
+                   "identificación de esta serie en el propio servidor.")
     if r.get("absolute_numbering"):
         out.append("⚠ Tu servidor parece numerar los episodios de corrido (numeración absoluta, "
                    "típico de anime largo como Naruto Shippuden) en vez de reiniciar en cada "

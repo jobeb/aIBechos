@@ -37,7 +37,24 @@ class ManualSearchPriority:
 
     def __init__(self):
         self._until = 0.0
+        self._bg = 0           # búsquedas de fondo tocando aMule ahora mismo
         self._lock = threading.Lock()
+
+    def enter_background(self) -> None:
+        """Una búsqueda de FONDO va a tocar aMule (ya pasó la ventana manual).
+        Para que la pestaña Descargas pueda avisar de que hay una automática en
+        curso (ver background_active)."""
+        with self._lock:
+            self._bg += 1
+
+    def exit_background(self) -> None:
+        with self._lock:
+            self._bg = max(0, self._bg - 1)
+
+    def background_active(self) -> bool:
+        """¿Hay alguna búsqueda automática tocando aMule en este momento?"""
+        with self._lock:
+            return self._bg > 0
 
     def note_manual_activity(self, seconds: float = MANUAL_GUARD_S) -> None:
         """La interfaz llama a esto al buscar / ver resultados / descargar a

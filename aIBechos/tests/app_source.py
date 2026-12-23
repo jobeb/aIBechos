@@ -20,6 +20,8 @@ APP_FILES = [
     _ROOT / "core" / "app_cleanup_core.py",
     _ROOT / "core" / "app_watch_sync_core.py",
     _ROOT / "core" / "app_settings_core.py",
+    _ROOT / "core" / "app_diagnostics.py",
+    _ROOT / "core" / "app_activity.py",
 ] + sorted((_ROOT / "gui_qt").rglob("*.py"))
 
 

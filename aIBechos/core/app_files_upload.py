@@ -1282,16 +1282,20 @@ class FilesUploadMixin:
                 # El cuerpo no llegó a su epílogo (resetearía esto él mismo):
                 # recuperar estado para que se pueda volver a intentar.
                 _log.warning("Subida: recuperando estado tras un fallo -- se libera la cola")
+                # Soltar la reserva temprana (en_cola_manual) ANTES de vaciar la
+                # cola: si no, _release_manual_entries recibiría [] y las marcas
+                # quedarían puestas hasta el arranque siguiente, vetando esos
+                # archivos al modo automático mientras tanto.
+                try:
+                    self._release_manual_entries(list(self._upload_queue or []))
+                except Exception:
+                    pass
                 self._upload_running        = False
                 self._upload_current_idx    = -1
                 self._upload_current_remote = ""
                 self._upload_batch_size     = 0
                 self._upload_queue          = []
                 self._upload_skip_of        = {}
-                try:
-                    self._release_manual_entries(list(getattr(self, "_upload_queue", []) or []))
-                except Exception:
-                    pass
                 self.after(0, lambda: self._set_status(
                     "La subida se detuvo por un error -- vuelve a intentarlo", ERROR_COLOR))
                 self.after(0, self._restore_ftp_row_buttons)
@@ -1518,6 +1522,11 @@ class FilesUploadMixin:
                     if idx >= len(self._upload_queue):
                         break
 
+        # Resumen de la tanda para la notificación (antes de vaciar la cola).
+        _batch = list(self._upload_queue or [])
+        _n_ok = sum(1 for e in _batch if getattr(e, "status", "") == "subido")
+        _n_err = sum(1 for e in _batch if getattr(e, "status", "") == "error")
+
         # Liberar la reserva temprana de la tanda (ver
         # _reserve_manual_entries): lo que nunca llegó a procesarse no
         # debe quedar vetado al automático.
@@ -1553,6 +1562,12 @@ class FilesUploadMixin:
             "Subida cancelada" if cancelled else "Subida completada",
             WARNING_COLOR if cancelled else SUCCESS_COLOR))
         self.after(0, self._restore_ftp_row_buttons)
+        # Aviso de escritorio al terminar: solo si fue una tanda (varios
+        # archivos) o hubo algún error -- un ▲ suelto que sale bien no molesta
+        # con una notificación. No se avisa de una cancelación a mano.
+        if not cancelled and (len(_batch) > 1 or _n_err) and hasattr(self, "_send_notification"):
+            resumen = f"{_n_ok} archivo(s) subido(s)" + (f", {_n_err} con error" if _n_err else "")
+            self.after(0, lambda m=resumen: self._send_notification("aIBechos — subida terminada", m))
 
     def _upload_one(self, entry):
         """Añade el archivo a la cola. Si hay subida activa lo encola; si no, la inicia."""
@@ -1687,6 +1702,49 @@ class FilesUploadMixin:
             self._set_status("No hay archivos listos para subir", WARNING_COLOR)
             return
         self._enqueue_or_start(ready)
+
+    def _retry_failed_ftp(self):
+        """Reencola de una vez todos los archivos que quedaron en "error"
+        (p. ej. una tanda cortada por un timeout de SFTP). Cada subida ya
+        reintenta sola 'ftp_retries' veces; esto es el botón para volver a
+        intentar los que agotaron esos reintentos, sin tener que ir uno a uno."""
+        failed = [e for e in self.files if e.status == "error" and e.media_info]
+        if not failed:
+            self._set_status("No hay archivos con error para reintentar", WARNING_COLOR)
+            return
+        _log.info("Reintentar errores: %d archivo(s) vuelven a la cola", len(failed))
+        self._enqueue_or_start(failed)
+
+    def _resume_interrupted_uploads(self):
+        """Reanuda solas, poco después de arrancar, las subidas que quedaron a
+        medias al cerrar la app. _load_session apunta en _pending_resume_uploads
+        las filas que estaban subiéndose (con media_info y archivo local
+        presente); aquí se vuelven a encolar. El resume real es a nivel de bytes
+        (_begin_ftp_upload comprueba el tamaño remoto parcial), así que no se
+        repite lo ya subido aunque la barra arranque en 0 %.
+
+        No hace nada si el usuario apagó "resume_uploads_on_startup", si no hay
+        nada que reanudar, o si ya hay una tanda en curso (lo encolado se uniría
+        a ella)."""
+        pending = list(getattr(self, "_pending_resume_uploads", None) or [])
+        self._pending_resume_uploads = []
+        if not pending:
+            return
+        if not self.config_data.get("resume_uploads_on_startup", True):
+            _log.info("Reanudar subidas: %d a medias, pero está desactivado en Ajustes", len(pending))
+            return
+        # Solo las que siguen en la lista, con media_info y archivo local; una
+        # pudo quitarse o moverse entre _load_session y esta pasada.
+        targets = [e for e in pending
+                   if e in self.files and getattr(e, "media_info", None)
+                   and getattr(e, "path", "") and Path(e.path).exists()
+                   and e.status in _UPLOADABLE_STATES]
+        if not targets:
+            return
+        _log.info("Reanudar subidas: %d archivo(s) a medias vuelven a la cola", len(targets))
+        self._set_status(
+            f"Reanudando {len(targets)} subida(s) que quedaron a medias…", PENDING_COLOR)
+        self._enqueue_or_start(targets)
 
     def _upload_selected_ftp(self):
         # Soporta multi-selección (Ctrl/Shift) igual que Asignar. Mismo

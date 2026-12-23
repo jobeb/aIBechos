@@ -32,6 +32,8 @@ from core.app_history_core import HistoryCoreMixin
 from core.app_cleanup_core import CleanupCoreMixin
 from core.app_watch_sync_core import WatchSyncCoreMixin
 from core.app_settings_core import SettingsCoreMixin
+from core.app_diagnostics import DiagnosticsMixin
+from core.app_activity import ActivityMixin
 from core.app_files_core import FilesCoreMixin
 from core.app_shared_sync import SharedSyncMixin
 from core.applog import get_logger
@@ -56,7 +58,8 @@ class _NullView:
 
 class QtAppCore(FilesCoreMixin, SharedSyncMixin, MissingEpScanMixin, AutoCompleteMixin,
                 DownloadRequestsMixin, DownloadsCoreMixin, MoviesCoreMixin, HistoryCoreMixin,
-                CleanupCoreMixin, WatchSyncCoreMixin, SettingsCoreMixin):
+                CleanupCoreMixin, WatchSyncCoreMixin, SettingsCoreMixin, DiagnosticsMixin,
+                ActivityMixin):
     def __init__(self, ctx):
         self.ctx = ctx
         self.config_data = ctx.config
@@ -86,6 +89,12 @@ class QtAppCore(FilesCoreMixin, SharedSyncMixin, MissingEpScanMixin, AutoComplet
 
         # Cola de subida (mismos campos que App.__init__)
         self._upload_queue = []
+        # Subidas que quedaron a medias al cerrar, apuntadas por _load_session
+        # para reanudarlas solas al arrancar (ver _resume_interrupted_uploads).
+        self._pending_resume_uploads = []
+        # Tareas de fondo en curso para la pestaña Actividad (ver ActivityMixin):
+        # cada proceso largo se registra con _activity_task mientras dura.
+        self._activity_tasks = {}
         self._upload_cancel = threading.Event()
         self._upload_skip = threading.Event()
         self._upload_running = False

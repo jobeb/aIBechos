@@ -17,6 +17,7 @@ from gui_qt import ui_state
 # solo empaqueta lo que ve en el análisis estático; con importación
 # dinámica la app funcionaba desde fuente pero el instalado moría con
 # "No module named 'gui_qt.history'" al abrir Info (real, v2.0.0).
+from gui_qt.activity.tab import ActivityTab
 from gui_qt.history.tab import HistoryTab
 from gui_qt.info.requests import WebRequestsTab
 from gui_qt.protected.tab import ProtectedTab
@@ -30,6 +31,7 @@ SPECS = (
     ("🔒 Protegidos", "protected", ProtectedTab),
     ("🔄 Sincronizar visionado", "watch_sync", WatchSyncTab),
     ("📊 Estadísticas", "stats", StatsTab),
+    ("🛰 Actividad", "activity", ActivityTab),
 )
 
 

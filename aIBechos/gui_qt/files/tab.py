@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QHBoxL
                                QWidget)
 
 from core.file_entry import entry_matches
-from core.fmt import fmt_size, fmt_speed
+from core.fmt import fmt_eta, fmt_size, fmt_speed
 from core.renamer import is_archive_file, is_book_file, is_video_file
 from core.status_colors import SUCCESS_COLOR, WARNING_COLOR
 from gui_qt import theme
@@ -122,6 +122,13 @@ class FilesTab(QWidget):
         self.clear_btn.setToolTip("Vaciar la lista. Los archivos siguen en tu disco y en el historial: "
                                   "solo desaparecen de esta tabla.")
         self.clear_btn.clicked.connect(self.on_clear_clicked)
+        self.retry_btn = QPushButton("↻ Reintentar errores")
+        self.retry_btn.setToolTip("Vuelve a poner en cola todos los archivos que quedaron con error de "
+                                  "subida (cada subida ya reintenta sola varias veces; esto reintenta los "
+                                  "que las agotaron, sin ir uno a uno).")
+        self.retry_btn.clicked.connect(lambda: self.host._retry_failed_ftp())
+        self.retry_btn.setVisible(False)
+        head.addWidget(self.retry_btn)
         self.upload_btn = QPushButton("Subir todo")
         self.upload_btn.setProperty("accent", True)
         self.upload_btn.setToolTip("Subir al servidor todos los archivos de la lista, cada uno a la carpeta "
@@ -355,9 +362,24 @@ class FilesTab(QWidget):
         breakdown = " · ".join(f"{c} {labels.get(st, st)}" for st, c in counts.items() if c)
         if breakdown:
             parts.append(breakdown)
+        self.retry_btn.setVisible(counts.get("error", 0) > 0)
+        self.retry_btn.setText(f"↻ Reintentar errores ({counts['error']})" if counts.get("error") else
+                               "↻ Reintentar errores")
         speed = sum(e.ftp_speed for e in files if e.status == "subiendo")
         if speed > 0:
             parts.append(f"Subiendo: {fmt_speed(speed)}")
+            # ETA global de la tanda: lo que queda por enviar de lo que está
+            # subiendo (según su progreso) más lo que espera en cola, dividido
+            # entre la velocidad total actual.
+            remaining = 0
+            for e in files:
+                if e.status not in ("subiendo", "en_cola"):
+                    continue
+                size = e._last_known_size_bytes or 0
+                prog = e.ftp_progress if e.status == "subiendo" else 0.0
+                remaining += max(0, int(size * (1.0 - min(1.0, max(0.0, prog)))))
+            if remaining > 0:
+                parts.append(f"Quedan {fmt_size(remaining)} · ~{fmt_eta(remaining / speed)}")
         sel = self.host._selected_entry
         if sel is not None:
             remote = self.model._dest(sel)

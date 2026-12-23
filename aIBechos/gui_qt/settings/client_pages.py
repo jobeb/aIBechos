@@ -64,6 +64,10 @@ class GeneralPage(Page):
                  "auto_update", True,
                  tip="Descarga la versión nueva, espera a que no haya subidas en curso,\n"
                      "la instala y reinicia la app sola. Apagado: solo avisa.")
+        c.switch("Reanudar subidas a medias al abrir la app", "resume_uploads_on_startup", True,
+                 tip="Si cierras con subidas sin terminar, al volver a abrir se retoman solas\n"
+                     "donde se quedaron (sin repetir lo ya subido). Apagado: la fila guarda su\n"
+                     "progreso y reanudas tú pulsando \"Subir\".")
         c.switch("Descargar capítulos sin doblaje castellano confirmado", "download_undubbed", False,
                  tip="Si está apagado (recomendado), el autocompletado solo descarga capítulos con\n"
                      "doblaje confirmado. Si lo enciendes, también baja los aún sin doblar.\n"

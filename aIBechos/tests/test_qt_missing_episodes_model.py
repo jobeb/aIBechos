@@ -92,7 +92,7 @@ def test_tree_structure_and_lazy_children(qapp):
     ep = m.index(0, 0, season1)
     assert m.data(ep) == "Uno 1x01"
     assert m.data(m.index(0, COL_ACTIONS, season1), ActionsRole)[0].id == "x"
-    assert m.data(m.index(0, COL_SUMMARY)).startswith("3 episodios")
+    assert m.data(m.index(0, COL_SUMMARY)).startswith("faltan 3 episodios")
     assert m.data(m.index(0, COL_NAME), Qt.FontRole).bold()
 
 

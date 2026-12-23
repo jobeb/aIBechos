@@ -302,6 +302,17 @@ class DownloadsTab(QWidget):
         self.status_lbl = QLabel("")
         self.status_lbl.setStyleSheet(f"color: {PENDING_COLOR};")
         root.addWidget(self.status_lbl)
+        # Indicador de quién manda ahora mismo en aMule (una sola búsqueda a la
+        # vez): si tus resultados están protegidos de las automáticas o si hay
+        # una automática en curso por detrás. Explica por qué a veces "al
+        # descargar ya no se puede".
+        self.priority_lbl = QLabel("")
+        self.priority_lbl.setToolTip("aMule solo mantiene una búsqueda a la vez. Al buscar a mano, tus "
+                                     "resultados quedan protegidos un rato para que las búsquedas "
+                                     "automáticas (autocompletado, solicitudes…) no los pisen antes de "
+                                     "que pulses Descargar.")
+        self.priority_lbl.setVisible(False)
+        root.addWidget(self.priority_lbl)
 
         self.rmodel = ResultsModel(self)
         self.rmodel.tooltip_fn = self._result_tooltip
@@ -883,9 +894,29 @@ class DownloadsTab(QWidget):
 
     # ── Cola de descargas activas ──
 
+    def _update_priority_indicator(self):
+        """Barato (solo lee memoria): quién tiene ahora la búsqueda de aMule."""
+        prio = getattr(self.host, "_manual_search_priority", None)
+        if prio is None:
+            self.priority_lbl.setVisible(False)
+            return
+        if prio.background_active():
+            self.priority_lbl.setText("🔎 Hay una búsqueda automática en curso en segundo plano…")
+            self.priority_lbl.setStyleSheet(f"color: {WARNING_COLOR};")
+            self.priority_lbl.setVisible(True)
+        elif prio.active():
+            secs = int(prio.seconds_left())
+            self.priority_lbl.setText(f"🛡 Tus resultados están protegidos {secs}s — las búsquedas "
+                                      "automáticas esperan a que descargues")
+            self.priority_lbl.setStyleSheet(f"color: {PENDING_COLOR};")
+            self.priority_lbl.setVisible(True)
+        else:
+            self.priority_lbl.setVisible(False)
+
     def _poll_active(self):
         if not self._visible:
             return
+        self._update_priority_indicator()
         if self.session.active and time.monotonic() - self.session.started_ts < 70:
             return   # aMule solo admite una conexión: no interrumpir la búsqueda
         host = self.host

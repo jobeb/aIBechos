@@ -84,6 +84,50 @@ def test_episode_lines_uses_template():
     lines = mer.episode_lines(bleach, "{serie} {temporada}x{episodio:02d} {titulo}{ext}")
     assert lines[0][:4] == (1, 3, "Tres", "Bleach 1x03 Tres")
     assert len(lines) == 3
+    assert all(line[5] is False for line in lines)   # sin show_present: ninguno "presente"
+
+
+def test_episode_lines_show_present_marca_los_del_servidor():
+    """Con show_present, se listan también los episodios YA ESTRENADOS que no
+    faltan (presente=True), para repararlos; los futuros no se listan."""
+    import datetime
+    today = datetime.date.today()
+    past = (today - datetime.timedelta(days=30)).strftime("%Y-%m-%d")
+    future = (today + datetime.timedelta(days=30)).strftime("%Y-%m-%d")
+    r = {
+        "tmdb_id": 10, "name": "Bleach",
+        "missing": {1: [3]},
+        "expected_episodes": {1: [1, 2, 3, 4]},
+        "episode_titles": {1: {}},
+        "episode_air_dates": {1: {1: past, 2: past, 3: past, 4: future}},
+    }
+    tmpl = "{serie} {temporada}x{episodio:02d}{ext}"
+    faltan = mer.episode_lines(r, tmpl)
+    assert [(l[1], l[5]) for l in faltan] == [(3, False)]
+    todos = mer.episode_lines(r, tmpl, show_present=True)
+    # 1 y 2 presentes (estrenados, no faltan), 3 falta, 4 futuro no se lista.
+    assert [(l[1], l[5]) for l in todos] == [(1, True), (2, True), (3, False)]
+
+
+def test_episode_lines_show_present_sin_fechas_no_inventa_presentes():
+    """Sin fechas de emisión no se puede afirmar que un episodio exista: con
+    show_present solo salen los que faltan (conservador)."""
+    r = {"tmdb_id": 1, "name": "X", "missing": {1: [2]},
+         "expected_episodes": {1: [1, 2, 3]}, "episode_titles": {}, "episode_air_dates": {}}
+    todos = mer.episode_lines(r, "{serie} {temporada}x{episodio:02d}{ext}", show_present=True)
+    assert [(l[1], l[5]) for l in todos] == [(2, False)]
+
+
+def test_row_summary_incluye_cuantos_hay_en_el_servidor():
+    """Con huecos, el resumen dice también cuántos SÍ están ya en el servidor,
+    para ver el estado de la serie de un vistazo sin desplegarla."""
+    r = {"missing": {1: [3, 4]}, "server_season_counts": {1: 8}}
+    text, _tone, _tip = mer.row_summary(r, {})
+    assert text.startswith("faltan 2 episodios · 8 en el servidor")
+    # Sin recuento de servidor no se inventa la coletilla.
+    r2 = {"missing": {1: [3]}}
+    assert "en el servidor" not in mer.row_summary(r2, {})[0]
+    assert mer.row_summary(r2, {})[0].startswith("faltan 1 episodio")
 
 
 def test_row_summary_tones():

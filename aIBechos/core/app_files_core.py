@@ -1404,10 +1404,22 @@ class FilesCoreMixin(FilesUploadMixin, FilesIdentifyMixin):
             # con la X, cierre a mitad de subida...). Sin esto la fila queda
             # muerta igual que antes del fix de _unqueue_status: ni el ▲ ni
             # Subir la aceptan (real: Andrómeda 2x05 tras reiniciar).
+            # Las que de verdad estaban subiéndose (con media_info y archivo
+            # local presente) se apuntan para reanudarlas solas poco después
+            # de arrancar (ver _resume_interrupted_uploads); se degradan igual
+            # para que la fila nunca quede muerta si el reanudar está apagado o
+            # no procede, y el reanudar las vuelve a encolar.
+            resume = []
             for e in self.files:
                 if getattr(e, "status", "") in ("en_cola", "esperando_confirmacion",
                                                 "subiendo"):
+                    was_uploading = e.status in ("en_cola", "subiendo")
                     e.status = self._unqueue_status(e, e.status)
+                    if (was_uploading and getattr(e, "media_info", None)
+                            and e.status in ("listo", "renombrado")
+                            and getattr(e, "path", "") and Path(e.path).exists()):
+                        resume.append(e)
+            self._pending_resume_uploads = resume
             self._apply_persisted_files_sort()
             self._refresh_table()
             try:

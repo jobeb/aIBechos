@@ -114,6 +114,9 @@ class SharedSyncMixin:
                         self.after(0, lambda: self._apply_synced_activity_history(remote_list))
             finally:
                 own_ftp.disconnect()
+        if hasattr(self, "_run_tracked"):
+            worker = (lambda w=worker: self._run_tracked(
+                "shared:activity", "Datos compartidos", "historial de actividad", "🔖", w))
         threading.Thread(target=worker, daemon=True).start()
 
     def _push_upload_stat_to_ftp(self, person: str, size_bytes: int, ts: float):

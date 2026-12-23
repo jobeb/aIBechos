@@ -75,6 +75,12 @@ jobs:
 
   macos:
     runs-on: macos-latest
+    # Los runners de macOS de GitHub a veces no se asignan por falta de
+    # capacidad ("not acquired by Runner of type hosted"). Eso NO debe tumbar
+    # la release entera: con esto el job queda marcado como tolerado y publish
+    # sigue adelante con Windows y Linux (ver el if de publish). El .dmg
+    # simplemente faltará en esa release si macOS no llegó a compilar.
+    continue-on-error: true
     defaults:
       run:
         working-directory: aIBechos
@@ -164,6 +170,10 @@ jobs:
 
   publish:
     needs: [windows, macos, linux]
+    # Publica mientras Windows y Linux hayan compilado, pase lo que pase con
+    # macOS (fallo, no asignado o cancelado) -- antes un macOS que ni arrancaba
+    # dejaba la release sin publicar y la app no veía la actualización.
+    if: ${{ always() && needs.windows.result == 'success' && needs.linux.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -186,9 +196,9 @@ jobs:
           body: |
             ## aIBechos ${{ github.ref_name }}
 
-            ### Novedades
-            - Liberar espacio: adelgazar películas, también las sueltas (sin carpeta propia, con su .nfo y carteles en la raíz de la categoría): se despliegan con su peso y objetivo, con 🔍 para buscarla en eMule y 🪶 para bajar una versión más ligera que sustituye a la gorda al llegar. "Solo adelgazables" y la vista "Por capítulo/película" las incluyen. Hace falta volver a pulsar "Analizar servidor" una vez.
-            - Adelgazar: la versión ligera de una película se empareja con la gorda por TMDB y sin el año del nombre ("La Odisea (2026)"); antes no casaban y la gorda no se sustituía.
+            Los cambios de esta versión van más abajo, generados automáticamente
+            a partir de los commits (sección **What's Changed**). El resumen de
+            la versión está en el mensaje del commit del tag.
 
             ### Instalación
             - **Windows**: `aIBechos_Setup_*.exe` (instalador) o `aIBechos_*_windows.zip` (portable).

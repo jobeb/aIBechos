@@ -93,6 +93,27 @@ def test_incremental_scan_skips_unchanged_complete_series(monkeypatch):
     assert [r["tmdb_id"] for r in results] == [10]
 
 
+def test_incremental_rechecks_unknown_seasons_entry(monkeypatch):
+    """Una entrada con SOLO temporadas desconocidas (sin episodios faltantes)
+    debe re-consultarse en el escaneo incremental y auto-curarse si la
+    biblioteca ya no las tiene -- antes se saltaba y el aviso falso quedaba
+    congelado para siempre (caso real: X-Men '97, con las 5 temporadas de la
+    serie de 1992 pegadas por un escaneo viejo)."""
+    store = {}
+    _patch(monkeypatch, store)
+    host = _Host()
+    host._scan_missing_episodes(force_full=True)
+    # B quedó completa; le inyectamos un aviso viejo de temporada fantasma.
+    store["20"]["unknown_seasons"] = [2]
+    host.audio_calls.clear()
+    results = host._scan_missing_episodes(force_full=False)
+    # Se re-consulta J2 (antes se saltaba por tener missing vacío)...
+    assert ("jellyfin", "J2", 20) in host.audio_calls
+    # ...y el aviso falso desaparece porque Jellyfin solo da la temporada 1.
+    assert store["20"]["unknown_seasons"] == []
+    assert all(r["tmdb_id"] != 20 for r in results)
+
+
 def test_ignored_marks_survive_rescan(monkeypatch):
     store = {}
     _patch(monkeypatch, store)

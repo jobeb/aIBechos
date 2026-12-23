@@ -18,7 +18,7 @@ from core.version import __version__
 from gui_qt import theme
 from gui_qt.settings import client_pages as cp
 from gui_qt.settings import server_pages as sp
-from gui_qt.settings.dialogs import UnsavedSettingsDialog
+from gui_qt.settings.dialogs import DiagnosticsDialog, UnsavedSettingsDialog
 
 _log = get_logger("aIBechos.gui", "app.log")
 
@@ -130,6 +130,11 @@ class SettingsTab(QWidget):
                                    "(también se comprueba sola al abrir y cada 6 horas).")
         self.update_btn.clicked.connect(self._check_updates_now)
         ver_row.addWidget(self.update_btn)
+        self.diag_btn = QPushButton("🩺 Diagnóstico de conexión")
+        self.diag_btn.setToolTip("Comprueba de un vistazo si responden TMDB, el servidor FTP/SFTP, "
+                                 "Jellyfin, Plex y aMule, y por qué fallan.")
+        self.diag_btn.clicked.connect(self._open_diagnostics)
+        ver_row.addWidget(self.diag_btn)
         self.update_result = QLabel("")
         self.update_result.setStyleSheet(f"color: {theme.PENDING_COLOR}; font-size: 9pt;")
         ver_row.addWidget(self.update_result)
@@ -208,6 +213,9 @@ class SettingsTab(QWidget):
         self.update_btn.setEnabled(False)
         self.update_result.setText("Comprobando…")
         self.host._check_for_updates(manual=True)
+
+    def _open_diagnostics(self):
+        DiagnosticsDialog(self.window(), self.host).exec()
 
     def on_update_check_done(self, text: str):
         """Gancho de SettingsCoreMixin._on_update_check_result (manual)."""

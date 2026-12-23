@@ -65,6 +65,8 @@ class MissingEpisodesModel(QAbstractItemModel):
         # tmdb_id/(tmdb_id, temporada, ep) -> color del botón ⬇ (en curso/ok/fallo)
         self.dl_state: dict = {}
         self.actions_provider = None    # callable(node) -> list[Action], lo fija la pestaña
+        # "Ver también los que ya están": la pestaña lo fija antes de set_rows.
+        self._show_present = False
         self._bold = QFont()
         self._bold.setBold(True)
         self._season_font = QFont()
@@ -94,7 +96,13 @@ class MissingEpisodesModel(QAbstractItemModel):
                     tid = int(r.get("tmdb_id"))
                 except (TypeError, ValueError):
                     continue
-                for season, eps in (r.get("missing") or {}).items():
+                seasons_eps = list((r.get("missing") or {}).items())
+                if self._show_present:
+                    # Con "ver también los que ya están", un episodio presente
+                    # que se está reparando (⬇) no está en "missing": sin esto
+                    # se le borraría la insignia en curso al re-renderizar.
+                    seasons_eps += list((r.get("expected_episodes") or {}).items())
+                for season, eps in seasons_eps:
                     try:
                         s = int(season)
                     except (TypeError, ValueError):
@@ -133,7 +141,7 @@ class MissingEpisodesModel(QAbstractItemModel):
                 n.text = text
                 out.append(n)
             by_season: dict = {}
-            for line in mer.episode_lines(r, self._tv_template):
+            for line in mer.episode_lines(r, self._tv_template, self._show_present):
                 by_season.setdefault(line[0], []).append(line)
             for season in sorted(by_season):
                 n = Node("season", node, len(out), r)
@@ -292,7 +300,9 @@ class MissingEpisodesModel(QAbstractItemModel):
         return None
 
     def _episode_data(self, node, col, role):
-        season, ep, title, name, air_date = node.line
+        # 6ª posición (presente): episodio ya en el servidor, mostrado para
+        # poder repararlo (solo con "Ver también los que ya están").
+        season, ep, title, name, air_date, present = node.line
         r = node.r
         if role == Qt.DisplayRole:
             if col == COL_NAME:
@@ -301,8 +311,13 @@ class MissingEpisodesModel(QAbstractItemModel):
                 return mer.fmt_air_date(air_date)
             if col == COL_SUMMARY:
                 ignored = ep in (r.get("ignored_episodes") or {}).get(season, set())
-                return "ignorado" if ignored else None
+                if ignored:
+                    return "ignorado"
+                return "✓ en el servidor" if present else None
         elif role == Qt.ForegroundRole:
+            if present:
+                # Presente: en verde apagado para distinguirlo de lo que falta.
+                return QBrush(QColor(theme.SUCCESS_COLOR if col == COL_SUMMARY else theme.PENDING_COLOR))
             if col == COL_NAME:
                 st = mer.episode_dub_status(r, season, ep, self._dub_cache)
                 color = (theme.ERROR_COLOR if st == "absent"
@@ -310,6 +325,8 @@ class MissingEpisodesModel(QAbstractItemModel):
                 return QBrush(QColor(color))
             return QBrush(QColor(theme.PENDING_COLOR))
         elif role == Qt.ToolTipRole and col == COL_NAME:
+            if present:
+                return f"{name}\nYa está en el servidor. Pulsa ⬇ o 🔍 para volver a bajarlo y repararlo."
             st = mer.episode_dub_status(r, season, ep, self._dub_cache)
             dub = {"absent": "sin doblaje castellano (confirmado)",
                    "unverified": "doblaje castellano sin verificar"}.get(st, "")

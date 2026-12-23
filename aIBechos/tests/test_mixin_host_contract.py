@@ -18,7 +18,8 @@ MIXIN_FILES = ["core/app_files_core.py", "core/app_files_upload.py", "core/app_f
                "core/app_downloads_core.py", "core/app_movies_core.py",
                "core/app_history_core.py", "core/app_cleanup_core.py",
                "core/app_watch_sync_core.py",
-               "core/app_settings_core.py"]
+               "core/app_settings_core.py", "core/app_diagnostics.py",
+               "core/app_activity.py"]
 
 # self.x NO seguido de una asignación (= pero no ==).
 _READ_RE = re.compile(r"self\.(\w+)\b(?!\s*(?::[^=\n]*)?=(?!=))")

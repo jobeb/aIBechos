@@ -448,7 +448,8 @@ STATUS_HELP = {
     "renombrado": "Renombrado en tu disco; falta subirlo al servidor.",
     "en_cola": "Esperando turno para subir (hay otras subidas delante, o se reanudará donde se quedó).",
     "subiendo": "Subiéndose al servidor ahora mismo.",
-    "subido": "Subido al servidor.",
+    "subido": "Subido al servidor y verificado (el tamaño en el servidor coincide con el del archivo; "
+              "si no cuadra, la subida se marca como error en vez de darse por buena).",
     "auto": "Lo está procesando el modo automático (carpeta vigilada).",
     "omitido": "No se ha subido: se ha saltado (abajo, el motivo).",
     "error": "Algo ha fallado y no se ha terminado.",

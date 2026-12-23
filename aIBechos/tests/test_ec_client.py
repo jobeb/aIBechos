@@ -252,7 +252,7 @@ def test_download_queue_parses_speed_and_sizes_for_eta():
     assert d["percent"] == pytest.approx(40.0)
     assert d["speed"] == 1024 * 1024
     assert d["status"] == 2          # PS_READY con velocidad = descargando
-    assert DownloadsCoreMixin._eta_for_download(None, d) == "10m 0s"
+    assert DownloadsCoreMixin._eta_for_download(None, d) == "10m 00s"
 
 
 def test_download_queue_unparsable_tags_fall_back_to_amulecmd(monkeypatch):

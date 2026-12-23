@@ -105,6 +105,13 @@ class _Host:
         self.cancelled.append(req_id)
         return True
 
+    # Subpestaña Actividad (gui_qt/activity/tab.py)
+    def _activity_snapshot(self, amule_queue=None):
+        return [], ""
+
+    def _activity_has_downloads(self):
+        return False
+
 
 def _req(rid, status):
     return {"kind": "solicitud", "id": rid, "ts": 1.0, "name": f"Peli {rid}",
@@ -122,13 +129,13 @@ def _info(qtbot):
 def test_subpestanas_y_claves(qtbot):
     info = _info(qtbot)
     assert [t for t, _k, _c in SPECS] == ["📋 Historial", "🌐 Solicitudes web", "🔒 Protegidos",
-                                          "🔄 Sincronizar visionado", "📊 Estadísticas"]
+                                          "🔄 Sincronizar visionado", "📊 Estadísticas", "🛰 Actividad"]
     assert info.current_key() == "history"
     assert set(info.pages) == {"history"}  # perezoso: solo la visible
-    for i, expected in enumerate(["history", "requests", "protected", "watch_sync", "stats"]):
+    for i, expected in enumerate(["history", "requests", "protected", "watch_sync", "stats", "activity"]):
         info.tabs.setCurrentIndex(i)
         assert info.current_key() == expected
-    assert set(info.pages) == {"history", "requests", "protected", "watch_sync", "stats"}
+    assert set(info.pages) == {"history", "requests", "protected", "watch_sync", "stats", "activity"}
     assert isinstance(info.host.history_view, object)
     assert isinstance(info.host.requests_view, object)
 

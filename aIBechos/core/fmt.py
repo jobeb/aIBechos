@@ -16,6 +16,22 @@ def fmt_size(nbytes):
     return f"{nbytes} B"
 
 
+def fmt_eta(secs) -> str:
+    """Tiempo restante legible a partir de segundos: '45s', '3m 20s',
+    '1h 05m'. Negativo o cero -> '—'."""
+    try:
+        secs = int(secs)
+    except (TypeError, ValueError):
+        return "—"
+    if secs <= 0:
+        return "—"
+    if secs < 60:
+        return f"{secs}s"
+    if secs < 3600:
+        return f"{secs // 60}m {secs % 60:02d}s"
+    return f"{secs // 3600}h {(secs % 3600) // 60:02d}m"
+
+
 def parse_size_human(s: str) -> float:
     """Bytes (aprox.) a partir de un size_human de aMule como "450,5 MB"
     (texto, con coma decimal según la locale) -- para ordenar la tabla de

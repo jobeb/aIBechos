@@ -398,10 +398,32 @@ class SettingsCoreMixin:
             self._set_status(f"{msg}: {st.get('error', '')}"[:200], ERROR_COLOR)
         self.settings_view.on_update_check_done(msg)
 
-    def _notify_update_available(self, tag: str, url: str, manual: bool):
+    #: Nombre legible de la plataforma para el aviso de "release sin paquete".
+    _KIND_LABELS = {"installer": "Windows", "portable_win": "Windows",
+                    "macos": "macOS", "linux": "Linux"}
+
+    def _notify_update_available(self, tag: str, url: str, manual: bool, no_package: bool = False):
         """Sin actualización automática (desactivada, ejecutándose desde el
         código fuente, release sin paquete para esta plataforma o descarga
-        fallida): el aviso de siempre con el enlace a la release."""
+        fallida): el aviso de siempre con el enlace a la release.
+
+        *no_package*: la release existe pero AÚN no trae el paquete para este
+        sistema (p. ej. el build de esa plataforma falló en CI). Se avisa de
+        forma específica -- abrir la app no sirve, no hay nada que instalar;
+        hay que esperar a que el build se publique o bajarla a mano."""
+        if no_package:
+            from core import self_update
+            plat = self._KIND_LABELS.get(self_update.install_kind() or "", "tu sistema")
+            aviso = (f"La versión {tag} ya está publicada, pero su release todavía no incluye el "
+                     f"paquete para {plat}. Es probable que ese build aún se esté generando: vuelve "
+                     "a comprobar en un rato, o descárgala a mano desde GitHub.")
+            self.settings_view.on_update_check_done(f"{tag} sin paquete para {plat}")
+            self._set_status(aviso, WARNING_COLOR)
+            if manual or self._window_is_visible():
+                self._show_update_dialog(tag, url)
+            else:
+                self._send_notification("aIBechos — actualización casi lista", aviso)
+            return
         if manual:
             self.settings_view.on_update_check_done(f"Disponible {tag}")
             self._show_update_dialog(tag, url)
@@ -439,8 +461,12 @@ class SettingsCoreMixin:
             return False
         asset = self_update.pick_asset(st.get("assets"), kind)
         if asset is None:
-            _log.info("Release %s sin paquete para '%s': solo se avisa", tag, kind)
-            return False
+            # La release existe pero su build para esta plataforma aún no está
+            # (p. ej. el runner de macOS falló en CI). Aviso específico en vez
+            # del genérico "abre la app para descargarla", que aquí engaña.
+            _log.info("Release %s sin paquete para '%s': se avisa de que falta el paquete", tag, kind)
+            self._notify_update_available(tag, url, manual, no_package=True)
+            return True
         if self._auto_update_tag == tag:          # ya descargándose o lista
             if manual:
                 self.settings_view.on_update_check_done(f"Instalando {tag}…")

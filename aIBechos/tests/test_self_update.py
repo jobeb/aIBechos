@@ -194,6 +194,21 @@ def test_si_falla_la_descarga_avisa_como_antes(fake_update, monkeypatch):
     assert h.dialogs == ["v9.0.0"]
 
 
+def test_release_sin_paquete_para_esta_plataforma_avisa_especifico(fake_update, monkeypatch):
+    """La release existe pero su build para este sistema aún no está (CI a
+    medias): aviso específico, no el genérico 'abre la app para descargarla'."""
+    monkeypatch.setattr(self_update, "pick_asset", lambda assets, kind: None)
+    # Con la ventana a la vista: etiqueta clara + diálogo con el enlace.
+    h = _Host(visible=True)
+    h._on_update_check_result(UPD, manual=False)
+    assert h.settings_view.done[-1] == "v9.0.0 sin paquete para Windows"
+    assert h.dialogs == ["v9.0.0"] and h.quit == 0
+    # En la bandeja: notificación explicando que falta el paquete.
+    h2 = _Host(visible=False)
+    h2._on_update_check_result(UPD, manual=False)
+    assert h2.notes and "no incluye el paquete para Windows" in h2.notes[-1]
+
+
 def test_desde_codigo_fuente_solo_avisa(monkeypatch):
     monkeypatch.setattr(self_update, "install_kind", lambda: None)
     h = _Host(visible=True)

@@ -957,4 +957,8 @@ class CleanupTab(QWidget):
         h._cleanup_deleting_paths.add(item.ftp_path)
         self.view.viewport().update()
         self.set_status(f"Eliminando {item.name}...")
-        threading.Thread(target=h._delete_cleanup_item_worker, args=(item, reason), daemon=True).start()
+        threading.Thread(
+            target=h._run_tracked,
+            args=(f"cleanup:{item.ftp_path}", "Liberar espacio", f"Borrando {item.name}", "🧹",
+                  h._delete_cleanup_item_worker, item, reason),
+            daemon=True).start()

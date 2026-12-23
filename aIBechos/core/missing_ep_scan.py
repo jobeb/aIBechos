@@ -347,15 +347,24 @@ class MissingEpScanMixin:
             first_air_date = details.get("first_air_date", "") or ""
 
             last_episode_id = (details.get("last_episode_to_air") or {}).get("id")
-            had_gaps_before = bool(cached and cached.get("missing"))
+            # unknown_seasons cuenta como "hueco pendiente" igual que missing:
+            # si no, una entrada con SOLO temporadas desconocidas (sin ningún
+            # episodio faltante) se saltaba en todos los escaneos incrementales
+            # y su aviso -- a menudo un falso positivo de un escaneo viejo o de
+            # una biblioteca de Jellyfin ya corregida -- quedaba congelado para
+            # siempre, sin volver a consultar la presencia real (caso real:
+            # X-Men '97, al que la caché le atribuía las 5 temporadas de la
+            # serie de 1992 aunque Jellyfin ya devolvía solo la 1 y la 2).
+            had_gaps_before = bool(cached and (cached.get("missing") or cached.get("unknown_seasons")))
             needs_full_recheck = (force_full or not cached
                                   or cached.get("last_episode_id") != last_episode_id)
 
             if not needs_full_recheck and not had_gaps_before:
                 continue   # sin episodios nuevos en TMDB y ya estaba completa -- nada que comprobar
 
-            # Presencia real: se re-consulta si hay novedades en TMDB o si
-            # la última vez le faltaban episodios (por si se rellenó a mano).
+            # Presencia real: se re-consulta si hay novedades en TMDB o si la
+            # última vez le faltaban episodios o tenía temporadas desconocidas
+            # (por si se rellenó a mano o la biblioteca ya se corrigió).
             if source == "jellyfin":
                 present = get_jellyfin_episodes(self.config_data.get("jellyfin_host", ""),
                                                   self.config_data.get("jellyfin_api_key", ""), show["id"])
