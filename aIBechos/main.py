@@ -17,6 +17,13 @@ def main():
         # CI de la release: ¿abre el ejecutable compilado? (core/smoke_test.py)
         from core.smoke_test import run as smoke
         sys.exit(smoke())
+    if "--cli" in sys.argv:
+        # Acceso programático sin GUI (ver cli.py): se enruta ANTES de tocar
+        # gui_qt/ o el cerrojo de instancia única, para que funcione en una
+        # máquina sin entorno gráfico y sin interferir con la app abierta.
+        from cli import run as cli_run
+        idx = sys.argv.index("--cli")
+        sys.exit(cli_run(sys.argv[idx + 1:]))
     if not acquire():
         # Ya hay una abierta: que muestre su ventana. El arranque automático
         # (--minimized, al iniciar sesión) no la saca de la bandeja. Solo si

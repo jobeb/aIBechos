@@ -28,6 +28,60 @@ pip install -r requirements-dev.txt
 pytest tests/ -v
 ```
 
+## CLI (no-GUI, programmatic access)
+
+`aIBechos/cli.py` exposes the core (`core/`) over a headless command line, for an
+agent/process that drives the app over SSH with no desktop. `main.py` routes to
+`cli.run()` on `--cli`, **before** importing `gui_qt`/PySide6 or acquiring the
+single-instance lock, so the CLI path imports no Qt at all (there's a test that
+asserts this). It reuses the existing logic — `detect_episode`, the TMDB/
+OpenLibrary/Google Books/ComicVine clients, the name templates
+(`build_name_for_media_info`), and `session.json` — it does not duplicate any of it.
+
+Subcommands (every one takes `--json` for machine-readable output; the default is
+human-readable text):
+
+- `status` — version, data/config paths, whether `config.json` exists, and a
+  summary of non-secret settings. Credentials (FTP password, API keys, tokens)
+  are reported only as `configurada`/`sin configurar` — **values are never
+  printed**, in output or logs.
+- `scan <folder>` — recursively (unless `--no-recursive`) lists the media/book
+  files found and the type the core assigns each (`video`/`ebook`/`comic`/
+  `archivo`), skipping any `procesados/` subfolder, with the detected title/
+  season/episode. No network, no config.
+- `identify <file>` — identifies one file (TMDB for video, OpenLibrary→Google
+  Books / ComicVine for books/comics) and returns the metadata, confidence and
+  the name proposed by the configured templates. Hits the network; needs the
+  relevant key configured (`tmdb_api_key` for video).
+- `rename <folder> [--apply]` — **dry-run by default**, listing the proposed
+  renames; only `--apply` renames on disk (via `core.renamer.rename_file`, which
+  won't overwrite an existing different file). Compressed archives are reported
+  but never renamed/extracted.
+- `queue` — reads the persisted `session.json` (the Archivos tab's queue) and
+  returns each entry's status/new name, plus a count by status. It's accessible
+  without the GUI; if it ever weren't, the JSON says so in `available`/`reason`.
+
+Output is forced to UTF-8 (`sys.stdout.reconfigure`) so Windows' cp1252 console
+doesn't choke on `→`/accents. Exit code is `1` when the result carries an
+`error`, `0` otherwise.
+
+Examples (PowerShell, from inside `aIBechos\`):
+
+```powershell
+cd aIBechos
+python main.py --cli status --json
+python main.py --cli scan "Z:\Descargas\Series" --json
+python main.py --cli scan "Z:\Descargas\Series" --no-recursive
+python main.py --cli identify "Z:\Descargas\Breaking Bad 3x07 One Minute.mkv" --json
+python main.py --cli rename "Z:\Descargas\Pelis"            # dry-run (solo simula)
+python main.py --cli rename "Z:\Descargas\Pelis" --apply    # renombra de verdad
+python main.py --cli queue --json
+```
+
+Tests live in `tests/test_cli.py` (no network: the identification clients are
+injected as fakes via `cli.build_clients`; keyring and the data dir are isolated
+to a `tmp_path`, as `tests/test_config.py` does).
+
 ## Building the executable
 
 From inside `aIBechos/`:
