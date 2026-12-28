@@ -647,8 +647,8 @@ def _learned_junk_pattern() -> list[str]:
     """Términos que la IA identificó como ruido en fallbacks anteriores (ver
     core/ai_title_fallback.py) — una vez aprendidos, se reconocen solos sin
     volver a llamar a la IA. Vacío si nunca se ha usado el fallback."""
-    from core.learned_terms import load_learned_terms
-    terms = load_learned_terms()
+    from core.learned_terms import safe_learned_terms
+    terms = safe_learned_terms()
     if not terms:
         return []
     escaped = "|".join(re.escape(t) for t in terms)

@@ -355,7 +355,11 @@ def test_sweep_quita_huerfanas_finales(monkeypatch):
 
 def test_ciclo_fallida_reciente_que_ya_esta_pasa_a_done(monkeypatch):
     """Real: "Sin piedad" se dio por fallida a las 08:25 y se subió a las
-    08:43; la web la siguió enseñando "Fallida"."""
+    08:43; la web la siguió enseñando "Fallida". Cualquier equipo al día
+    cierra una "failed" reciente que ya está en el servidor, la reclamara
+    quien la reclamara (ver failed_to_recheck): si el dueño está apagado o
+    en versión vieja, la solicitud se quedaba "Fallida" para siempre (caso
+    Better Call Saul T1)."""
     import core.shared_data as sd
     now = time.time()
     data = {"r1": {"tmdb_id": 1, "media_type": "movie", "title": "Sin piedad",
@@ -373,7 +377,7 @@ def test_ciclo_fallida_reciente_que_ya_esta_pasa_a_done(monkeypatch):
     App._download_requests_cycle(app)
     assert pushed[-1]["r1"]["status"] == "done"
     assert pushed[-1]["r1"]["last_error"] == ""
-    assert pushed[-1]["r2"]["status"] == "failed", "las de otro equipo las mira ese equipo"
+    assert pushed[-1]["r2"]["status"] == "done", "la de otro equipo también, si ya está"
 
 
 def test_peli_con_fila_atrasada_mira_el_historial(monkeypatch):

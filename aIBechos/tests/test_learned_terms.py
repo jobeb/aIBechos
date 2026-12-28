@@ -14,19 +14,19 @@ def test_load_returns_empty_when_no_file(tmp_path, monkeypatch):
 
 def test_add_and_persist(tmp_path, monkeypatch):
     mod = _isolated(monkeypatch, tmp_path)
-    result = mod.add_learned_terms(["DSNYP", "Multi"])
-    assert result == ["DSNYP", "Multi"]
+    result = mod.add_learned_terms(["DSNYP", "HMAX"])
+    assert result == ["DSNYP", "HMAX"]
 
     # Otra "sesion" (cache reiniciada) debe leer lo mismo desde disco
     mod._reset_cache_for_tests()
-    assert mod.load_learned_terms() == ["DSNYP", "Multi"]
+    assert mod.load_learned_terms() == ["DSNYP", "HMAX"]
 
 
 def test_add_deduplicates_case_insensitive(tmp_path, monkeypatch):
     mod = _isolated(monkeypatch, tmp_path)
     mod.add_learned_terms(["DSNYP"])
-    result = mod.add_learned_terms(["dsnyp", "Nuevo"])
-    assert result == ["DSNYP", "Nuevo"]
+    result = mod.add_learned_terms(["dsnyp", "HMAX"])
+    assert result == ["DSNYP", "HMAX"]
 
 
 def test_add_filters_stray_file_extensions(tmp_path, monkeypatch):
@@ -37,8 +37,8 @@ def test_add_filters_stray_file_extensions(tmp_path, monkeypatch):
 
 def test_add_ignores_blank_tokens(tmp_path, monkeypatch):
     mod = _isolated(monkeypatch, tmp_path)
-    result = mod.add_learned_terms(["  ", "Real"])
-    assert result == ["Real"]
+    result = mod.add_learned_terms(["  ", "HMAX"])
+    assert result == ["HMAX"]
 
 
 def test_add_rejects_tokens_shorter_than_three_chars(tmp_path, monkeypatch):
@@ -54,8 +54,8 @@ def test_add_rejects_tokens_shorter_than_three_chars(tmp_path, monkeypatch):
 
 def test_remove_learned_term(tmp_path, monkeypatch):
     mod = _isolated(monkeypatch, tmp_path)
-    mod.add_learned_terms(["DSNYP", "Multi", "RUIDO"])
-    result = mod.remove_learned_term("Multi")
+    mod.add_learned_terms(["DSNYP", "HMAX", "RUIDO"])
+    result = mod.remove_learned_term("HMAX")
     assert result == ["DSNYP", "RUIDO"]
 
     mod._reset_cache_for_tests()
@@ -88,12 +88,32 @@ def test_set_learned_terms_replaces_everything(tmp_path, monkeypatch):
 
 def test_set_learned_terms_deduplicates_and_ignores_blanks(tmp_path, monkeypatch):
     mod = _isolated(monkeypatch, tmp_path)
-    result = mod.set_learned_terms(["Termino", "termino", "  ", "Otro"])
-    assert result == ["Termino", "Otro"]
+    result = mod.set_learned_terms(["Web-Dl", "web-dl", "  ", "x264"])
+    assert result == ["Web-Dl", "x264"]
 
 
 def test_set_learned_terms_empty_list_clears_everything(tmp_path, monkeypatch):
     mod = _isolated(monkeypatch, tmp_path)
-    mod.add_learned_terms(["Algo"])
+    mod.add_learned_terms(["HMAX"])
     result = mod.set_learned_terms([])
     assert result == []
+
+
+def test_rejects_dangerous_words_keeps_technical_markers(tmp_path, monkeypatch):
+    # El bug real: la IA aprendió "del" (de "Fin del Examen") y "Michael"/
+    # "Jordan"/"Chicago"/"Bulls" (de un documental), y al aplicarse como
+    # \b(palabra)\b a TODOS los títulos truncaban cualquiera que las llevara
+    # -- "El Jinete Del Dragon" se quedaba en "El Jinete" y se identificaba
+    # como "El jinete" (1954). Una palabra normal, un nombre propio, un
+    # idioma o una frase de título NO deben aprenderse; un marcador técnico
+    # de verdad (lleva cifra, separador de formato o es sigla) sí.
+    mod = _isolated(monkeypatch, tmp_path)
+    peligrosos = ["del", "the", "los", "por", "Fin", "English", "Castellano",
+                  "Michael", "Jordan", "Menta", "Examen", "El.Paraíso.Perdido"]
+    tecnicos = ["1080p", "x265-EAC3", "WEB-DL", "DSNYP", "H265-EAC3"]
+    result = mod.add_learned_terms(peligrosos + tecnicos)
+    assert result == tecnicos
+    for mala in peligrosos:
+        assert not mod.is_learnable_junk(mala), mala
+    for buena in tecnicos:
+        assert mod.is_learnable_junk(buena), buena
