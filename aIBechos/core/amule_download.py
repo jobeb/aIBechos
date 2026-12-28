@@ -249,7 +249,20 @@ def _judge_or_keep(config, query: str, best, results: list, is_movie: bool,
     for n in notes:
         _log.warning("Juez IA (%s): %s", query, n)
     if chosen is None:
-        reason = "; ".join(notes)[:200] or "descartado por la IA"
+        # Un motivo por candidato vetado: cuando varios caen por LO MISMO
+        # (p. ej. todos "solo subtítulos, no doblaje castellano"), el texto
+        # se repetía tal cual unido con "; " y en la web (columna "Destino
+        # IA") salía el veredicto dos o tres veces seguidas. Se quitan los
+        # motivos repetidos (sin distinguir mayúsculas ni espacios de más),
+        # conservando el orden y los que de verdad sean distintos.
+        seen = set()
+        unique_notes = []
+        for n in notes:
+            clave = " ".join(str(n).lower().split())
+            if clave and clave not in seen:
+                seen.add(clave)
+                unique_notes.append(n)
+        reason = "; ".join(unique_notes)[:200] or "descartado por la IA"
         _log.warning("Juez IA bloquea descarga de %r: %s", query, reason)
         return None, f"IA: {reason}"
     if chosen is not best:
