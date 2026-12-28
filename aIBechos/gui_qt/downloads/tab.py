@@ -16,10 +16,11 @@ import time
 
 import requests
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QTimer
-from PySide6.QtGui import QAction, QBrush, QColor, QGuiApplication, QPixmap
+from PySide6.QtGui import (QAction, QBrush, QColor, QGuiApplication, QKeySequence,
+                           QPixmap, QShortcut)
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout,
-                               QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSplitter, QTableView,
-                               QVBoxLayout, QWidget)
+                               QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea,
+                               QSplitter, QTableView, QVBoxLayout, QWidget)
 
 from core.amule_search_session import FILE_TYPES, NETWORKS, AmuleSearchSession
 from core.api_client import TMDB_IMAGE, detect_episode
@@ -344,12 +345,26 @@ class DownloadsTab(QWidget):
         head.addWidget(t)
         self.active_lbl = QLabel("")
         head.addWidget(self.active_lbl, 1)
+        self.cancel_sel_btn = QPushButton("✕ Cancelar selección")
+        self.cancel_sel_btn.setToolTip("Cancela en aMule todas las descargas seleccionadas "
+                                       "(Ctrl/Mayús para elegir varias, o tecla Supr)")
+        self.cancel_sel_btn.setEnabled(False)
+        self.cancel_sel_btn.clicked.connect(self._cancel_selected_active)
+        head.addWidget(self.cancel_sel_btn)
         refresh = QPushButton("↻ Actualizar")
         refresh.clicked.connect(self._poll_active)
         head.addWidget(refresh)
         ll.addLayout(head)
         self.amodel = ActiveModel(self.host, self)
         self.active_view = self._table(self.amodel, A_ACT, 104, attr="adelegate")
+        # La cola de aMule admite multiselección (tipo Explorador) para
+        # cancelar varias descargas a la vez; la tabla de resultados sigue
+        # en selección simple (su fila activa alimenta la ficha de detalle).
+        self.active_view.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.active_view.selectionModel().selectionChanged.connect(self._on_active_selection_changed)
+        _del = QShortcut(QKeySequence(Qt.Key_Delete), self.active_view)
+        _del.setContext(Qt.WidgetShortcut)
+        _del.activated.connect(self._cancel_selected_active)
         self.active_view.setItemDelegateForColumn(A_PROG, ProgressDelegate(self.active_view))
         ah = self.active_view.horizontalHeader()
         fill_columns(self.active_view, A_NAME, key="downloads_active")
@@ -435,7 +450,22 @@ class DownloadsTab(QWidget):
         index = self.active_view.indexAt(pos)
         if not index.isValid() or not (0 <= index.row() < len(self.amodel.rows)):
             return
-        self.active_view.selectRow(index.row())
+        sel_rows = self._selected_active_row_indices()
+        # Clic derecho sobre una fila que NO está en la selección: pasa a
+        # seleccionar solo esa (como en el Explorador). Si ya forma parte de
+        # una multiselección, se respeta para poder actuar sobre todas.
+        if index.row() not in sel_rows:
+            self.active_view.selectRow(index.row())
+            sel_rows = [index.row()]
+        sel = [self.amodel.rows[r] for r in sel_rows if 0 <= r < len(self.amodel.rows)]
+        if len(sel) > 1:
+            cancelables = [d for d in sel if d.get("hash_hex")]
+            menu = self._menu(self.active_view, [
+                (f"✕ Cancelar {len(cancelables)} descargas",
+                 lambda: self._cancel_many(sel), bool(cancelables)),
+            ])
+            menu.exec(self.active_view.viewport().mapToGlobal(pos))
+            return
         row = index.row()
         d = self.amodel.rows[row]
         name = d.get("name", "")
@@ -1020,6 +1050,103 @@ class DownloadsTab(QWidget):
                         pass
             ui(lambda: (self._set_active_status(("Cancelada" + extra) if ok else f"Error: {msg}",
                                                 SUCCESS_COLOR if ok else ERROR_COLOR), self._poll_active()))
+        run_in_thread(worker)
+
+    def _selected_active_row_indices(self) -> list:
+        """Índices de fila seleccionados en la cola de aMule (ordenados)."""
+        sm = self.active_view.selectionModel()
+        if sm is None:
+            return []
+        return sorted({ix.row() for ix in sm.selectedRows()})
+
+    def _selected_active_rows(self) -> list:
+        """Filas (dicts) seleccionadas en la cola de aMule."""
+        return [self.amodel.rows[r] for r in self._selected_active_row_indices()
+                if 0 <= r < len(self.amodel.rows)]
+
+    def _on_active_selection_changed(self, *_):
+        """Activa/desactiva el botón "Cancelar selección" y pone el recuento
+        de descargas cancelables (las que tienen hash) seleccionadas."""
+        n = len([d for d in self._selected_active_rows() if d.get("hash_hex")])
+        self.cancel_sel_btn.setEnabled(n > 0)
+        self.cancel_sel_btn.setText(f"✕ Cancelar selección ({n})" if n else "✕ Cancelar selección")
+
+    def _cancel_selected_active(self):
+        """Botón "Cancelar selección" y tecla Supr sobre la cola de aMule."""
+        self._cancel_many(self._selected_active_rows())
+
+    def _cancel_many(self, items: list):
+        """Cancela en aMule todas las descargas de *items* que tengan hash,
+        en una sola conexión EC, y elimina sus solicitudes web asociadas que
+        reclamara este equipo (fuera del lock de EC, como _cancel). Con una
+        sola seleccionada reutiliza _cancel (sin preguntar); con varias pide
+        confirmación porque borra varias de golpe."""
+        items = [d for d in (items or []) if d.get("hash_hex")]
+        if not items:
+            return
+        if len(items) == 1:
+            self._cancel(items[0].get("hash_hex", ""), items[0].get("name", ""))
+            return
+        n = len(items)
+        if QMessageBox.question(
+                self, "Cancelar descargas",
+                f"¿Cancelar {n} descargas de aMule?\n\nSe quitan de la cola de aMule (con su parte "
+                "descargada) y se elimina su solicitud web si la reclamó este equipo.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        host = self.host
+        hashes = [(d.get("hash_hex", ""), d.get("name", "")) for d in items]
+        self._set_active_status(f"Cancelando {n} descargas…", PENDING_COLOR)
+
+        def worker():
+            cancelled = []   # (hash, name) cancelados en aMule
+            failed = 0
+            try:
+                with host._amule_ec_lock:
+                    ec = host._downloads_open_ec()
+                    if ec is None:
+                        raise ConnectionError("aMule no responde")
+                    try:
+                        for h, name in hashes:
+                            try:
+                                ok, _msg = ec.cancel_download(h)
+                            except Exception:
+                                ok = False
+                            if ok:
+                                cancelled.append((h, name))
+                            else:
+                                failed += 1
+                    finally:
+                        ec.close()
+            except Exception as e:
+                ui(lambda e=e: self._set_active_status(f"Error: {e}", ERROR_COLOR))
+                return
+            # Solicitudes web asociadas, fuera del lock de EC (como _cancel):
+            # si no, el worker de solicitudes relanzaría la descarga.
+            reqs = 0
+            for h, name in cancelled:
+                try:
+                    rid, _desc = host._download_request_for_amule(h, name)
+                except Exception:
+                    rid = ""
+                if rid:
+                    try:
+                        if host._cancel_web_request(rid):
+                            reqs += 1
+                    except Exception:
+                        pass
+
+            def apply():
+                parts = [f"{len(cancelled)} cancelada(s)"]
+                if reqs:
+                    parts.append(f"{reqs} solicitud(es) eliminada(s)")
+                if failed:
+                    parts.append(f"{failed} con error")
+                color = (SUCCESS_COLOR if cancelled and not failed
+                         else WARNING_COLOR if cancelled else ERROR_COLOR)
+                self._set_active_status(", ".join(parts), color)
+                self._poll_active()
+            ui(apply)
         run_in_thread(worker)
 
     def _alternative_auto(self, d: dict):

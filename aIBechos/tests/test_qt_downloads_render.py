@@ -142,6 +142,33 @@ def test_ordenar_cola_por_columnas():
     assert names(sort_active_rows([a, b, c], None, True)) == ["b peli", "A serie", "c otra"]
 
 
+def test_multiseleccion_cola_activa(qtbot):
+    """La cola de aMule permite seleccionar varias descargas (Ctrl/Mayús) y
+    el botón "Cancelar selección" se activa con el recuento de las que tienen
+    hash (las que se pueden cancelar de verdad)."""
+    from PySide6.QtCore import QItemSelectionModel
+    tab = _tab(qtbot)
+    rows = [_dl("uno", 1000, 10, 1, 1), _dl("dos", 2000, 10, 1, 1), _dl("tres", 3000, 10, 1, 1)]
+    rows.append({"hash_hex": "", "name": "sin hash", "size_full": 500, "size_done": 0,
+                 "percent": 0, "speed": 0, "sources": 0, "status": 2})
+    tab._apply_active(rows)
+    # Selección simple sigue siendo posible; sin selección, botón apagado.
+    assert tab.cancel_sel_btn.isEnabled() is False
+
+    sm = tab.active_view.selectionModel()
+    for r in (0, 2):
+        sm.select(tab.amodel.index(r, 0), QItemSelectionModel.Select | QItemSelectionModel.Rows)
+    assert tab._selected_active_row_indices() == [0, 2]
+    assert [d["name"] for d in tab._selected_active_rows()] == ["uno", "tres"]
+    assert tab.cancel_sel_btn.isEnabled() is True
+    assert tab.cancel_sel_btn.text() == "✕ Cancelar selección (2)"
+
+    # Una fila sin hash no cuenta como cancelable: botón apagado.
+    sm.clearSelection()
+    sm.select(tab.amodel.index(3, 0), QItemSelectionModel.Select | QItemSelectionModel.Rows)
+    assert tab.cancel_sel_btn.isEnabled() is False
+
+
 def test_pulsar_cabecera_ordena_y_se_recuerda(qtbot):
     from gui_qt.downloads.tab import A_SIZE
     tab = _tab(qtbot)
