@@ -64,7 +64,11 @@ def test_done_limpia_el_error_anterior():
     assert nd["r1"]["last_error"] == ""
 
 
-def test_failed_to_recheck_solo_mias_y_recientes():
+def test_failed_to_recheck_recientes_de_cualquier_equipo():
+    # El re-chequeo solo promociona a "done" tras confirmar presencia en el
+    # servidor (nunca relanza), así que lo hace cualquier equipo al día, no
+    # solo el que reclamó la solicitud: así una fallida cuyo PC dueño está
+    # apagado/viejo no se queda "Fallida" para siempre (Better Call Saul T1).
     now = 30 * 86400
     data = {
         "a": {"status": "failed", "claimed_by": "Jose", "updated_at": now - 3600},
@@ -72,7 +76,9 @@ def test_failed_to_recheck_solo_mias_y_recientes():
         "c": {"status": "failed", "claimed_by": "Jose", "updated_at": now - 20 * 86400},
         "d": {"status": "done", "claimed_by": "Jose", "updated_at": now - 3600},
     }
-    assert dr.failed_to_recheck(data, "Jose", now=now) == ["a"]
+    # "a" y "b" (recientes, da igual quién las reclamó); "c" es demasiado
+    # vieja y "d" ya está hecha.
+    assert dr.failed_to_recheck(data, "Jose", now=now) == ["a", "b"]
 
 
 def test_reintento_con_espera_creciente():

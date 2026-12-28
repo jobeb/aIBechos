@@ -313,7 +313,12 @@ class DownloadRequestsMixin:
                         failed_now += 1
         # Fallidas recientes que al final llegaron al servidor (subida
         # tardía, a mano o por otro equipo): "Lista" en la web, no
-        # "Fallida".
+        # "Fallida". recheck_ids ya no son solo las de este PC (ver
+        # failed_to_recheck): cualquier equipo al día puede cerrar una
+        # fallida cuyo contenido ya esté subido, aunque la reclamara otro
+        # que sigue apagado o en versión vieja. Por eso el done va con
+        # user="" (sin control de dueño): solo se llega aquí con la
+        # presencia CONFIRMADA en el servidor, nunca se relanza nada.
         for rid in recheck_ids:
             try:
                 outcome = self._download_request_check_done(data.get(rid) or {}, server_index)
@@ -321,7 +326,7 @@ class DownloadRequestsMixin:
                 outcome = None
             if outcome != "done":
                 continue
-            nd = _dr.mark_status(data, rid, "done", user=user)
+            nd = _dr.mark_status(data, rid, "done", user="")
             if nd is not None:
                 data = nd
                 changed = True

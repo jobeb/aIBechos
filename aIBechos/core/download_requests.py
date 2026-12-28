@@ -522,17 +522,27 @@ def prune(data: dict, now: float | None = None) -> dict:
     return result
 
 
-def failed_to_recheck(data: dict, user: str, now: float | None = None,
+def failed_to_recheck(data: dict, user: str = "", now: float | None = None,
                       within: float = RECHECK_FAILED_SECONDS) -> list:
-    """Ids de las "failed" de *user* (el último que la tuvo) de hace menos
-    de *within*: el worker mira si lo pedido acabó en el servidor y las
-    pasa a "done". Nunca lanza."""
+    """Ids de las "failed" de hace menos de *within*, las haya reclamado
+    quien sea: el worker mira si lo pedido acabó en el servidor y las pasa
+    a "done".
+
+    ANTES solo miraba las de *user* (el último equipo que las tuvo), pero
+    si ese equipo estaba apagado o en una versión vieja la solicitud se
+    quedaba "Fallida" para siempre aunque el contenido YA estuviera en el
+    servidor (caso real: Better Call Saul T1, bajada y subida por un PC
+    viejo, 10 capítulos atascados en "descarga incompleta" que ningún otro
+    equipo corregía). Como este re-chequeo SOLO promociona a "done" tras
+    confirmar la presencia en el servidor -- nunca relanza una descarga,
+    que sigue siendo cosa del dueño (ver revive_failed) -- es seguro que
+    lo haga cualquier equipo al día. *user* se mantiene en la firma por
+    compatibilidad con la llamada del worker. Nunca lanza."""
     ts = now if now is not None else time.time()
     out = []
     try:
         for rid, e in (data or {}).items():
             if (isinstance(e, dict) and e.get("status") == "failed"
-                    and user and e.get("claimed_by") == user
                     and ts - float(e.get("updated_at") or 0) < within):
                 out.append(rid)
     except Exception:
