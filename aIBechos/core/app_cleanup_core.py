@@ -1140,12 +1140,27 @@ class CleanupCoreMixin:
             if item.loose_file_paths:
                 # Archivos sueltos (sin carpeta propia) -- se borra cada
                 # archivo del grupo (vídeo + póster/backdrop/.../nfo) uno
-                # a uno, no una carpeta entera. Se detiene en el primer
-                # fallo, igual que delete_folder_recursive.
+                # a uno, no una carpeta entera.
                 ok, msg = True, "Archivos eliminados"
                 for file_path in item.loose_file_paths:
-                    ok, msg = own_ftp.delete_file(file_path, progress_cb=progress_cb)
-                    if not ok:
+                    d_ok, d_msg = own_ftp.delete_file(file_path, progress_cb=progress_cb)
+                    if not d_ok:
+                        # Un archivo que YA no está (borrado en un intento
+                        # anterior que se quedó a medias) no es un fallo: el
+                        # objetivo -- que no quede en el servidor -- ya se
+                        # cumple para ese archivo, así que se sigue con el
+                        # resto. Sin esto el bucle se paraba en el primer
+                        # archivo que faltara (p.ej. el .mkv ya borrado en
+                        # un intento previo) y nunca llegaba a los que SÍ
+                        # seguían ahí, dejando la película atascada en la
+                        # lista para siempre por mucho que se reintentara.
+                        if not own_ftp.file_exists(file_path):
+                            _log.info("Liberar espacio: '%s' ya no estaba (se ignora y se sigue)",
+                                      file_path)
+                            continue
+                        # El archivo sigue ahí pero no se pudo borrar: fallo
+                        # real (permisos, conexión...), ahí sí se detiene.
+                        ok, msg = d_ok, d_msg
                         break
             else:
                 ok, msg = own_ftp.delete_folder_recursive(item.ftp_path, progress_cb=progress_cb)
