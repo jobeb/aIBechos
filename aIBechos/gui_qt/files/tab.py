@@ -341,6 +341,10 @@ class FilesTab(QWidget):
         n = len(files)
         if n == 0:
             self.summary_lbl.setText("Sin archivos en la lista")
+            # Sin archivos no hay errores que reintentar: ocultarlo aquí
+            # también, o se quedaba visible tras vaciar una lista que los
+            # tenía (el resto del método, que lo oculta, no se ejecuta).
+            self.retry_btn.setVisible(False)
             return
         total = 0
         counts = {}
@@ -463,6 +467,30 @@ class FilesTab(QWidget):
             self.detail.show_entry(anchor)
             self._sync_view_selection_from_host()
         self.update_assign_button_label()
+
+    def start_reassign(self, entry):
+        """Historial → "Reasignar": selecciona *entry* (ya en la lista, en
+        estado "subido") y abre el buscador con el título detectado, para que
+        el botón "Reasignar" corrija su identificación y lo mueva en el
+        servidor. Lo llama MainWindow.reassign_in_files_from_history."""
+        self.refresh_table()
+        self.host._selected_entry = entry
+        self.host._multi_selected = set()
+        self._sync_view_selection_from_host()
+        r = self.model.row_of(entry)
+        if r >= 0:
+            self.table.scrollTo(self.model.index(r, 0))
+        self.detail.reset_search(entry)
+        self.detail.show_entry(entry)
+        self.update_assign_button_label()
+        title = (getattr(entry, "detected", None) or {}).get("title", "")
+        if title:
+            self.detail.query.setText(title)
+            self.detail.search(use_ai_fallback=True)
+        self.detail.query.setFocus()
+        self.ctx.set_status(
+            "Reasignar: elige el título correcto y pulsa «Reasignar» para moverlo en el servidor",
+            SUCCESS_COLOR)
 
     # ── Añadir archivos ──
 

@@ -387,6 +387,19 @@ class MainWindow(QMainWindow):
                 return VIEW_KEYS.get(key, key)
         return "files"
 
+    def reassign_in_files_from_history(self, rec: dict):
+        """Historial → "Reasignar": lleva la subida a la pestaña Archivos y la
+        deja seleccionada y lista para corregir su identificación y moverla en
+        el servidor (botón "Reasignar")."""
+        entry = self.host._entry_for_history_reassign(rec)
+        if entry is None:
+            self.host._set_status(
+                "Ese registro no tiene datos suficientes para reasignarlo", WARNING_COLOR)
+            return
+        files_tab = self._tab_widgets["files"]
+        self.tabs.setCurrentWidget(files_tab)
+        files_tab.start_reassign(entry)
+
     def amule_search(self, query: str, expected_year=None, is_movie=None):
         """Abre Descargas y busca *query* en aMule (🔍 de otras pestañas)."""
         tab = self._tab_widgets["downloads"]

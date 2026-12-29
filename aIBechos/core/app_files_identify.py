@@ -14,7 +14,7 @@ from core.api_client import MediaInfo, detect_episode, year_in_filename
 from core.applog import get_logger
 from core.mangadex_client import MangaDexClient
 from core.renamer import build_name_for_media_info, rename_file
-from core.status_colors import ERROR_COLOR, SUCCESS_COLOR, WARNING_COLOR
+from core.status_colors import ERROR_COLOR, PENDING_COLOR, SUCCESS_COLOR, WARNING_COLOR
 
 _log = get_logger("aIBechos.gui", "app.log")
 
@@ -293,6 +293,315 @@ class FilesIdentifyMixin:
                 for e in ok_entries:
                     self._upload_one(e)
         self.after(0, _finish)
+
+    # ── Reasignar (corregir identificación de algo YA subido) ──
+
+    def _entry_for_history_reassign(self, rec: dict):
+        """Para "Reasignar" desde Historial: devuelve la entrada de Archivos
+        de esta subida -- la que ya esté en la lista, o una nueva (estado
+        "subido") creada a partir del registro -- lista para seleccionarla y
+        corregir su identificación. Dónde está en el servidor lo resuelve
+        luego _reassign_uploaded_worker leyendo el propio historial
+        (upload_record casa por ruta local o por nombre). None si el
+        registro no trae ni ruta local ni nombre aprovechables.
+
+        El archivo local puede ya no existir (p.ej. "Eliminar original" tras
+        subir): el movimiento en el servidor no lo necesita, y el renombrado
+        en local se salta solo si no está (ver _reassign_local_rename)."""
+        from core.file_entry import FileEntry
+        from core.path_key import canon_path
+
+        local_path = (rec.get("local_path") or "").strip()
+        filename = (rec.get("filename") or "").strip()
+        if not local_path and not filename:
+            return None
+        want_key = None
+        if local_path:
+            try:
+                want_key = canon_path(local_path)
+            except Exception:
+                want_key = None
+        for e in self.files:
+            try:
+                same = (want_key is not None and e.path_key == want_key) or \
+                       (filename and e.name == filename)
+            except Exception:
+                same = False
+            if same:
+                e.status = "subido"
+                return e
+        entry = FileEntry(local_path or filename)
+        entry.status = "subido"
+        self.files.append(entry)
+        self._refresh_table()
+        self._autosave_session()
+        return entry
+
+    def _reassign_uploaded(self, result, entry):
+        """Botón "Reasignar" (sustituye a "Asignar y subir" cuando el
+        archivo ya está subido): corrige la identificación y MUEVE/renombra
+        el archivo que ya está en el servidor a su carpeta y nombre
+        correctos, en vez de subir una copia nueva. Lanza el worker en un
+        hilo (toca red y puede abrir diálogos de confirmación)."""
+        threading.Thread(target=self._reassign_uploaded_worker,
+                          args=(result, entry), daemon=True).start()
+
+    def _reassign_uploaded_worker(self, result, entry):
+        """Corre en un hilo. Pasos:
+        1. Localiza dónde está el archivo en el servidor (historial de
+           subidas: el campo "remote" guarda la ruta completa de cada una).
+        2. Corrige la identificación del archivo (igual que Asignar).
+        3. Calcula el destino nuevo con _upload_target (misma lógica de
+           categoría/carpeta/plantilla que una subida normal).
+        4. Mueve en el servidor: RNFR/RNTO si es el mismo disco; si eso
+           falla (otro disco), descarga + resube + borra el original.
+        5. Renombra también el archivo local si sigue en disco.
+        6. Apunta el movimiento en el historial y refresca Jellyfin/Plex."""
+        import re as _re
+        from core.app_files_upload import _UploadTargetError
+        from core.file_entry import upload_record
+        from core.fmt import fmt_size as _fmt_size
+
+        old_name = entry.name
+        rec = upload_record(self._load_history(), entry)
+        old_remote = _re.sub(r"/{2,}", "/", (rec.get("remote") if rec else "") or "").strip()
+
+        # 2. Corregir la identificación (datos en el hilo; refresco de UI con after)
+        info = self._build_info_from_result(result, entry.detected)
+        new_name = self._build_name(info, entry.ext)
+        entry.media_info = info
+        entry.new_name = new_name
+        entry.error_msg = ""
+        entry._stale_checked = False
+        entry._duplicate_checked = False
+        entry._conflict_policy = None
+        entry._conflict_dup = None
+        entry.ftp_status = "Reasignando…"
+        self._mark_auto_processed(entry.path, "identificado_manual", new_name)
+        self.after(0, lambda e=entry: self._update_row(e))
+        self.after(0, lambda e=entry: self._update_detail(e))
+
+        if not old_remote or "/" not in old_remote:
+            self.after(0, lambda t=info.title: self._set_status(
+                f"Identificación corregida: {t}. No consta dónde está en el servidor "
+                f"— súbelo a mano desde Archivos.", WARNING_COLOR))
+            self._reassign_local_rename(entry, new_name)
+            self.after(0, lambda e=entry: self._reassign_restore_row(e))
+            return
+
+        own_ftp = self._new_ftp_client()
+        try:
+            port = int(self.config_data.get("ftp_port", 21))
+        except (TypeError, ValueError):
+            port = 21
+        ok, msg = own_ftp.connect(
+            self.config_data.get("ftp_host", ""), port,
+            self.config_data.get("ftp_user", ""), self.config_data.get("ftp_password", ""),
+            self.config_data.get("ftp_use_tls", False))
+        if not ok:
+            self.after(0, lambda m=msg: self._set_status(f"No se pudo conectar: {m}", ERROR_COLOR))
+            self._reassign_local_rename(entry, new_name)
+            self.after(0, lambda e=entry: self._reassign_restore_row(e))
+            return
+
+        moved = False
+        new_remote = ""
+        size = 0
+        try:
+            try:
+                _root, new_dir, new_filename, new_remote = self._upload_target(entry, own_ftp)
+            except _UploadTargetError as e:
+                self.after(0, lambda err=e.error_msg: self._set_status(
+                    f"No se pudo calcular la carpeta correcta: {err}", ERROR_COLOR))
+                self._reassign_local_rename(entry, new_name)
+                self.after(0, lambda en=entry: self._reassign_restore_row(en))
+                return
+            new_remote = _re.sub(r"/{2,}", "/", new_remote)
+
+            if old_remote == new_remote:
+                self.after(0, lambda t=info.title: self._set_status(
+                    f"Ya estaba en la carpeta correcta: {t}", SUCCESS_COLOR))
+                self._reassign_local_rename(entry, new_name)
+                self.after(0, lambda e=entry: self._reassign_restore_row(e))
+                return
+
+            old_size = own_ftp.get_remote_size(old_remote)
+            if old_size is None:
+                self.after(0, lambda o=old_remote: self._set_status(
+                    f"Identificación corregida, pero el archivo ya no está en {o} "
+                    f"— súbelo a mano si hace falta.", WARNING_COLOR))
+                self._reassign_local_rename(entry, new_name)
+                self.after(0, lambda e=entry: self._reassign_restore_row(e))
+                return
+            size = old_size
+
+            # ¿Ya hay algo con ese nombre en el destino correcto?
+            if own_ftp.get_remote_size(new_remote) is not None:
+                res = self._ask_gui(
+                    lambda nf=new_remote: self._make_overwrite_dialog(
+                        nf, title="Ya existe en el destino",
+                        message="En la carpeta correcta ya hay un archivo con ese nombre:",
+                        overwrite_label="Sustituir", show_all_button=False),
+                    "reassign-overwrite")
+                if res != "overwrite":
+                    self.after(0, lambda: self._set_status("Reasignación cancelada", WARNING_COLOR))
+                    self.after(0, lambda e=entry: self._reassign_restore_row(e))
+                    return
+                try:
+                    own_ftp.delete_file(new_remote)   # RNFR/RNTO no pisa un destino existente
+                except Exception:
+                    pass
+
+            self.after(0, lambda d=new_dir: self._set_status(
+                f"Moviendo en el servidor a {d}…", PENDING_COLOR))
+            moved, move_msg = self._move_remote_file(own_ftp, old_remote, new_dir, new_filename, entry)
+            if not moved:
+                entry.error_msg = move_msg
+                self.after(0, lambda m=move_msg: self._set_status(
+                    f"No se pudo mover en el servidor: {m}", ERROR_COLOR))
+                self.after(0, lambda e=entry: self._reassign_restore_row(e))
+                return
+            self._cleanup_empty_remote_dirs(own_ftp, old_remote.rsplit("/", 1)[0])
+        finally:
+            try:
+                own_ftp.disconnect()
+            except Exception:
+                pass
+
+        self._reassign_local_rename(entry, new_name)
+        # Historial: filename = nombre original (cómo llegó), destino = ruta nueva.
+        try:
+            self._save_history_entry(old_name, new_remote, "ok", size,
+                                     local_path=entry.path, media_info=info)
+        except Exception:
+            _log.warning("Reasignar: no se pudo apuntar en el historial", exc_info=True)
+        _log.info("Reasignar: %r movido en el servidor %s -> %s", old_name, old_remote, new_remote)
+        self.after(0, lambda e=entry: self._reassign_restore_row(e))
+        self.after(0, lambda r=new_remote: self._set_status(f"Reasignado y movido: {r}", SUCCESS_COLOR))
+        try:
+            from core.media_server_refresh import trigger_refresh
+            trigger_refresh(self.config_data, media_info=info)
+        except Exception:
+            pass
+        self.after(0, lambda mi=info: self._remove_uploaded_episode_from_missing_list(mi))
+        self.after(0, lambda mi=info: self._remove_uploaded_movie_from_movies_list(mi))
+        self.after(0, self._refresh_ftp_space)
+
+    def _move_remote_file(self, ftp, old_remote: str, new_dir: str, new_filename: str, entry):
+        """Mueve un archivo YA en el servidor a new_dir/new_filename.
+        Primero RNFR/RNTO (instantáneo si origen y destino comparten disco);
+        si falla (discos distintos), descarga a un temporal, lo resube al
+        destino y solo borra el original si la copia nueva queda completa.
+        Devuelve (ok, msg)."""
+        import os
+        import tempfile
+        import time as _t
+        from core.fmt import fmt_size as _fmt_size
+
+        new_remote = f"{new_dir.rstrip('/')}/{new_filename}"
+        ok, msg = ftp.ensure_remote_dir(new_dir)
+        if not ok:
+            return False, msg
+        ok, msg = ftp.rename_file(old_remote, new_remote)
+        if ok:
+            return True, new_remote
+
+        _log.info("Reasignar: el renombrado directo falló (%s); descargando+resubiendo (otro disco)", msg)
+        ext = Path(new_filename).suffix
+        tmp = Path(tempfile.gettempdir()) / f"aibechos_reassign_{os.getpid()}_{int(_t.time())}{ext}"
+        try:
+            self.after(0, lambda e=entry: self._ftp_row_set(e, "Descargando (otro disco)…", 0, 0))
+
+            def dl_prog(n, e=entry):
+                e.ftp_status = f"Descargando… {_fmt_size(n)}"
+
+            ok, dmsg = ftp.download_file(old_remote, str(tmp), dl_prog)
+            if not ok:
+                return False, f"al descargar del servidor: {dmsg}"
+
+            self.after(0, lambda e=entry: self._ftp_row_set(e, "Resubiendo al destino…", 0, 0))
+
+            def up_prog(sent, total_b, spd, e=entry):
+                p = sent / total_b if total_b > 0 else 0
+                self.after(0, lambda pr=p, s=spd, en=e: self._ftp_row_live(en, pr, s))
+
+            ok, umsg = ftp.upload_file(str(tmp), new_dir, up_prog,
+                                       remote_filename=new_filename, try_resume=False)
+            if not ok:
+                return False, f"al resubir al destino: {umsg}"
+
+            local_size = tmp.stat().st_size
+            new_size = ftp.get_remote_size(new_remote)
+            if new_size is None or new_size < local_size:
+                return False, "la copia en el destino no quedó completa; no se borra el original"
+            ftp.delete_file(old_remote)
+            return True, new_remote
+        finally:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except Exception:
+                pass
+
+    def _cleanup_empty_remote_dirs(self, ftp, start_dir: str):
+        """Borra carpetas que queden VACÍAS tras mover el archivo, desde
+        start_dir hacia arriba (p.ej. la carpeta de temporada y luego la de
+        la serie si se vacía), sin tocar jamás una raíz de categoría
+        configurada ni nada por encima de ella. Ante cualquier duda (no se
+        pudo listar), para -- nunca borra de más."""
+        try:
+            cats = self.config_data.get("ftp_categories", {"tv": [], "movie": [], "libro": []})
+            roots = {(_c.get("root") or "").rstrip("/")
+                     for _lst in cats.values() for _c in _lst if (_c.get("root") or "").strip()}
+            d = (start_dir or "").rstrip("/")
+            for _ in range(4):
+                if not d or "/" not in d:
+                    break
+                # No tocar una raíz de categoría ni un ancestro suyo.
+                if any(d == r or r.startswith(d + "/") for r in roots):
+                    break
+                files = ftp.list_files_checked(d)
+                if files is None:
+                    break   # no se pudo listar: no arriesgar
+                if files or ftp.list_dirs(d):
+                    break   # no está vacía
+                try:
+                    ftp._remove_remote_dir(d)
+                except Exception:
+                    break
+                _log.info("Reasignar: carpeta vacía borrada %s", d)
+                d = d.rsplit("/", 1)[0]
+        except Exception:
+            _log.warning("Reasignar: no se pudieron limpiar carpetas vacías de %s", start_dir, exc_info=True)
+
+    def _reassign_local_rename(self, entry, new_name: str):
+        """Renombra el archivo local al nombre nuevo si sigue en disco y
+        "Renombrar en origen" está activo -- para que la copia local case
+        con la del servidor tras una reasignación."""
+        if not self.config_data.get("rename_local", True):
+            return
+        try:
+            p = Path(entry.path)
+            if not p.exists() or p.name == new_name:
+                return
+            ok, msg = rename_file(entry.path, new_name)
+            if ok:
+                entry.path = msg
+                self._mark_auto_processed(entry.path, "subido", new_name)
+            else:
+                _log.info("Reasignar: no se renombró en local %s: %s", entry.path, msg)
+        except Exception:
+            _log.warning("Reasignar: fallo renombrando en local", exc_info=True)
+
+    def _reassign_restore_row(self, entry):
+        """Deja la fila como "Subido" tras una reasignación (con o sin
+        movimiento), y refresca la ficha si es la que está a la vista."""
+        entry.status = "subido"
+        entry.ftp_progress = 1.0
+        entry.ftp_status = "Subido"
+        self._update_row(entry)
+        if self._selected_entry is entry:
+            self._update_detail(entry)
 
     def _rename_worker(self, entries):
         # "Renombrar archivos en origen" en Ajustes -- si está desactivado,

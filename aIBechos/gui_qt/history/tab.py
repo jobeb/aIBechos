@@ -165,7 +165,15 @@ class HistoryModel(QAbstractTableModel):
                                "Cancelar esta solicitud (libera la cola y quita su descarga de aMule)."
                                if can_cancel else "Solo se puede cancelar una solicitud activa.",
                                enabled=can_cancel)]
-            can_retry = st in NOT_UPLOADED and not is_del and not is_req and "/" in e.get("remote", "")
+            # Una subida correcta se puede "Reasignar" (corregir identificación
+            # y mover en el servidor); una que no se hizo, "Reintentar". Nunca
+            # las dos a la vez, así que la fila enseña una sola acción.
+            has_remote = "/" in e.get("remote", "")
+            if st == "ok" and not is_del and not is_req and has_remote:
+                return [Action("reassign", "✏", theme.ICON_RESTORE,
+                               "Corregir la identificación de esta subida y moverla en el servidor "
+                               "a su carpeta y nombre correctos.")]
+            can_retry = st in NOT_UPLOADED and not is_del and not is_req and has_remote
             return [Action("retry", "🔄", theme.ICON_DL_IDLE,
                            "Volver a intentar esta subida con el mismo archivo local." if can_retry else
                            "Solo se puede reintentar una subida que no se hizo (un borrado no).",
@@ -307,15 +315,22 @@ class HistoryTab(QWidget):
             can_retry = st in NOT_UPLOADED and kind != "borrado" and "/" in e.get("remote", "")
             add("🔄 Reintentar subida", lambda: self._on_action(
                 self.model.index(row, 0), "retry"), can_retry)
+            add("✏ Reasignar (corregir y mover)…", lambda: self._reassign(e),
+                self._can_reassign(e))
             menu.addSeparator()
         add("📋 Copiar nombre", lambda: self._copy(self._row_name(e)),
             bool(self._row_name(e)))
         menu.exec(self.view.viewport().mapToGlobal(pos))
 
     def _on_action(self, index: QModelIndex, action_id: str):
-        if action_id != "retry" or not (0 <= index.row() < len(self.model.rows)):
+        if not (0 <= index.row() < len(self.model.rows)):
             return
         e = self.model.rows[index.row()]
+        if action_id == "reassign":
+            self._reassign(e)
+            return
+        if action_id != "retry":
+            return
         local_path = e.get("local_path", "")
         if not local_path or not os.path.exists(local_path):
             QMessageBox.warning(self, "No se puede reintentar",
@@ -329,6 +344,23 @@ class HistoryTab(QWidget):
         self.ctx.set_status(f"Reintentando: {Path(local_path).name}")
         threading.Thread(target=self.host._retry_history_upload_worker,
                          args=(local_path, remote_dir + "/", remote_filename), daemon=True).start()
+
+    def _can_reassign(self, e: dict) -> bool:
+        return (e.get("kind", "subida") == "subida" and e.get("status") == "ok"
+                and "/" in (e.get("remote") or ""))
+
+    def _reassign(self, e: dict):
+        """Lleva esta subida a la pestaña Archivos para corregir su
+        identificación y moverla en el servidor (ver
+        MainWindow.reassign_in_files_from_history)."""
+        if not self._can_reassign(e):
+            QMessageBox.warning(self, "No se puede reasignar",
+                                "Solo se puede reasignar una subida correcta que conste en el servidor.")
+            return
+        win = getattr(self.host, "window", None)
+        if win is None or not hasattr(win, "reassign_in_files_from_history"):
+            return
+        win.reassign_in_files_from_history(e)
 
     def _clear(self):
         if not confirm(self, "Limpiar historial", "¿Borrar el historial de subidas de este equipo?",

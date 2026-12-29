@@ -115,8 +115,20 @@ class FilesDetailPanel(QFrame):
         self.assign_btn.clicked.connect(lambda: self.assign())
         self.assign_up_btn = QPushButton("Asignar y subir")
         self.assign_up_btn.clicked.connect(lambda: self.assign(also_upload=True))
+        # Para un archivo YA subido, "Asignar y subir" se sustituye por
+        # "Reasignar": corrige la identificación y mueve/renombra el archivo
+        # que ya está en el servidor a su carpeta y nombre correctos (ver
+        # host._reassign_uploaded), en vez de subir una copia nueva.
+        self.reassign_btn = QPushButton("Reasignar")
+        self.reassign_btn.setProperty("accent", True)
+        self.reassign_btn.setToolTip(
+            "Corregir la identificación de un archivo ya subido y moverlo en el "
+            "servidor a su carpeta correcta con el nombre correcto")
+        self.reassign_btn.clicked.connect(self.reassign)
+        self.reassign_btn.hide()
         btns.addWidget(self.assign_btn)
         btns.addWidget(self.assign_up_btn)
+        btns.addWidget(self.reassign_btn)
         lay.addLayout(btns)
         self.ai_comic_btn = QPushButton("🪄 IA: título original")
         self.ai_comic_btn.setToolTip("Traducir con IA el título del cómic a su título original y buscarlo en ComicVine")
@@ -363,9 +375,33 @@ class FilesDetailPanel(QFrame):
         if also_upload:
             host._upload_one(entry)
 
+    def reassign(self):
+        host = self.host
+        entry = host._selected_entry
+        if not entry:
+            return
+        idx = self.results.currentRow() if self.results.currentRow() >= 0 else self._previewed
+        if idx < 0 or idx >= len(self._results):
+            self.ctx.set_status("Busca y elige el título correcto primero", WARNING_COLOR)
+            return
+        result = self._results[idx]
+        self.ctx.set_status("Reasignando y moviendo en el servidor…", WARNING_COLOR)
+        host._reassign_uploaded(result, entry)
+
+    def _update_action_buttons(self):
+        """Para un único archivo ya subido, enseña "Reasignar" en vez de
+        "Asignar y subir" (ver reassign). Con varios seleccionados o con el
+        archivo sin subir, los botones normales."""
+        entry = self.host._selected_entry
+        n = len(self.host._current_selection())
+        is_uploaded = n <= 1 and entry is not None and getattr(entry, "status", "") == "subido"
+        self.reassign_btn.setVisible(is_uploaded)
+        self.assign_up_btn.setVisible(not is_uploaded)
+
     def update_assign_labels(self, n: int):
         self.assign_btn.setText(f"Asignar a la selección ({n})" if n > 1 else "Asignar")
         self.assign_up_btn.setText(f"Asignar y subir ({n})" if n > 1 else "Asignar y subir")
+        self._update_action_buttons()
 
     # ── Ficha ──
 
