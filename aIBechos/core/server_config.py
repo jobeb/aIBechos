@@ -163,6 +163,9 @@ SHARED_CONFIG_KEYS = (
     "p2p_lang_de", "p2p_lang_pt", "p2p_lang_ca",
     "p2p_blocked_adult", "p2p_blocked_sample", "p2p_blocked_scr",
     "p2p_blocked_exts", "p2p_score_weights",
+    # "Solo archivos completos": no elegir/descargar nunca un resultado sin
+    # fuentes completas (ver core/download_quality) -- decisión de grupo.
+    "p2p_only_complete",
 )
 
 

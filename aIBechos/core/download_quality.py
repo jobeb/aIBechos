@@ -767,6 +767,35 @@ SCORE_GROUP_TIPS = {
 
 _WEIGHTS: dict = dict(SCORE_WEIGHT_DEFAULTS)
 
+# Si True, los resultados SIN ninguna fuente completa en la red (solo
+# disponibilidad parcial: nadie tiene el archivo entero, podría no terminar
+# nunca) no se eligen ni se descargan NUNCA -- ni como mejor candidato, ni
+# automáticamente, ni como alternativa del juez IA (ver eligible_results /
+# is_incomplete_result). Lo fija la app desde config (p2p_only_complete,
+# por defecto True); el módulo arranca en False para no cambiar el
+# comportamiento del scorer en tests que no lo activan a propósito.
+_ONLY_COMPLETE: bool = False
+
+
+def set_only_complete(value: bool) -> None:
+    """Activa/desactiva el filtro de "solo archivos completos" (llamado al
+    arrancar la app y al guardar Ajustes). Nunca lanza excepción."""
+    global _ONLY_COMPLETE
+    try:
+        _ONLY_COMPLETE = bool(value)
+    except Exception:
+        _ONLY_COMPLETE = False
+
+
+def is_incomplete_result(result) -> bool:
+    """True si el resultado NO tiene ninguna fuente completa en la red (solo
+    disponibilidad parcial). Un resultado sin dato de completitud se trata
+    como completo (fail-open: no excluir por falta de información)."""
+    try:
+        return getattr(result, "complete", True) is False
+    except Exception:
+        return False
+
 
 def set_score_weights(overrides=None) -> None:
     """Fija los pesos EFECTIVOS del scoring: fábrica + *overrides* (solo
@@ -1532,6 +1561,10 @@ def eligible_results(results: list, is_movie: bool = False,
                   and not is_german_only(r.name)
                   and not is_portuguese_only(r.name)
                   and not is_user_blocked(r.name)
+                  # "Solo completos" (p2p_only_complete): sin ninguna fuente
+                  # completa en la red no se elige ni se descarga nunca, ni
+                  # aunque sea lo único disponible (ver set_only_complete).
+                  and not (_ONLY_COMPLETE and is_incomplete_result(r))
                   # Un .xml/.nfo/.srt no es la película ni el capítulo:
                   # la penalización sola no basta (un nombre perfecto
                   # seguía por encima del umbral).

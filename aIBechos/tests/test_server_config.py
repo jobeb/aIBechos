@@ -112,6 +112,8 @@ def test_shared_config_keys_pins_the_exact_set():
         "p2p_lang_de", "p2p_lang_pt", "p2p_lang_ca",
         "p2p_blocked_adult", "p2p_blocked_sample", "p2p_blocked_scr",
         "p2p_blocked_exts", "p2p_score_weights",
+        # "Solo archivos completos": mismo motivo (criterio de descarga de grupo).
+        "p2p_only_complete",
     }
 
 

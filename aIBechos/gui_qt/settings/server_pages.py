@@ -483,6 +483,10 @@ class DownloadPrefsPage(Page):
         self.col.addWidget(desc_label("Qué proveedores puntúan, qué marcas se excluyen, qué idiomas no se "
                                       "descargan y cuánto puntúa cada cosa. Vale para todos los clientes de "
                                       "este servidor."))
+        c = self.card("Disponibilidad")
+        c.switch("Descargar solo archivos completos", "p2p_only_complete", True)
+        c.note("Nunca se elige ni se descarga un resultado sin ninguna fuente completa en la red (solo "
+               "disponibilidad parcial, que podría no terminar nunca), aunque sea lo único disponible.")
         c = self.card("Proveedores")
         trusted = list_box(self.cfg.get("p2p_trusted_groups", []),
                            tip="Proveedores de confianza (esta lista es la que vale, entera: quitar uno le quita "

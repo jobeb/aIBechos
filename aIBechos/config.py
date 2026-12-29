@@ -443,6 +443,11 @@ DEFAULTS = {
     # core/download_quality). Se editan en la sección Puntuación de la misma
     # subpestaña. Compartidos por todo el grupo.
     "p2p_score_weights": {},
+    # "Solo archivos completos": si está activo (por defecto), nunca se elige
+    # ni se descarga un resultado sin ninguna fuente completa en la red (solo
+    # disponibilidad parcial, que podría no terminar nunca) -- ver
+    # core/download_quality.set_only_complete / is_incomplete_result.
+    "p2p_only_complete": True,
     # Sistema de reintentos inteligentes para archivos que fallan continuamente
     # (por ejemplo, en emule o cuando TMDB no tiene el título).
     # Si está activado, el watcher esperará un tiempo creciente antes de volver

@@ -3,6 +3,7 @@ import pytest
 from core.download_quality import (score_download, best_result, is_adult_content,
                                    is_italian_only, is_vos_content, is_french_content,
                                    is_german_only, is_portuguese_only,
+                                   eligible_results, set_only_complete,
                                    _typical_from_sizes)
 from core.amule_client import AmuleSearchResult as R
 
@@ -10,6 +11,39 @@ from core.amule_client import AmuleSearchResult as R
 def _r(number=1, name="Serie S01E01", size="500 MB", sources=5, complete=True):
     return R(number=number, name=name, size_human=size, sources=sources,
              complete=complete)
+
+
+@pytest.fixture
+def only_complete():
+    """Activa "solo archivos completos" solo durante el test (el flag es
+    estado de módulo: hay que devolverlo a False para no afectar al resto)."""
+    set_only_complete(True)
+    try:
+        yield
+    finally:
+        set_only_complete(False)
+
+
+def test_only_complete_excluye_parciales(only_complete):
+    results = [_r(1, "Serie S01E01 1080p spa", sources=20, complete=False),
+               _r(2, "Serie S01E01 720p spa", sources=4, complete=True)]
+    # El parcial (mejor calidad y más fuentes) no se elige: gana el completo.
+    assert best_result(results, "Serie S01E01").number == 2
+    assert [r.number for r in eligible_results(results)] == [2]
+
+
+def test_only_complete_sin_ningun_completo_no_elige_nada(only_complete):
+    results = [_r(1, "Serie S01E01 1080p spa", sources=20, complete=False),
+               _r(2, "Serie S01E01 720p spa", sources=8, complete=False)]
+    assert best_result(results, "Serie S01E01") is None
+    assert eligible_results(results) == []
+
+
+def test_sin_flag_los_parciales_siguen_siendo_elegibles():
+    # Por defecto (flag off) el comportamiento de siempre: un parcial vale.
+    results = [_r(1, "Serie S01E01 1080p spa", sources=20, complete=False)]
+    assert best_result(results, "Serie S01E01") is not None
+    assert len(eligible_results(results)) == 1
 
 
 def test_best_result_empty():
