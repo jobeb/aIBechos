@@ -490,7 +490,7 @@ class TMDBClient:
         if media_type == "tv" and season is not None and episode is not None:
             try:
                 ep = self.get_episode_info(info.tmdb_id, season, episode)
-                info.episode_title = ep.get("name", "")
+                info.episode_title = _real_episode_title(ep.get("name", ""))
             except Exception:
                 info.episode_title = ""
                 # Ese episodio no existe en TMDB: si el nombre traía la
@@ -501,7 +501,7 @@ class TMDBClient:
                     info.season, info.episode = fixed
                     try:
                         ep = self.get_episode_info(info.tmdb_id, *fixed)
-                        info.episode_title = ep.get("name", "")
+                        info.episode_title = _real_episode_title(ep.get("name", ""))
                     except Exception:
                         pass
 
@@ -565,6 +565,24 @@ def absolute_to_season_episode(season_counts, season, episode):
     return None
 
 
+def _real_episode_title(name: str) -> str:
+    """Título del episodio, o "" si TMDB solo trae el RELLENO automático
+    ("Episodio 2", "Episode 2", "Capítulo 2"...): un episodio sin nombre
+    propio en TMDB se nombra "Episode N" por defecto, y la plantilla {titulo}
+    lo pegaba al final ("Franklin and Friends 1x02 Episodio 2.mp4"), que es
+    ruido, no un título. Un título de verdad que SÓLO sea un número
+    ("1899", "7") también se descarta por el mismo motivo. Cualquier otra
+    cosa se respeta tal cual (incluido "Episode 13: El final")."""
+    s = (name or "").strip()
+    if not s:
+        return ""
+    if re.fullmatch(r"(?:episod(?:e|io)|cap[ií]tulo|chapter)\s*0*\d+", s, flags=re.IGNORECASE):
+        return ""
+    if re.fullmatch(r"\d+", s):
+        return ""
+    return s
+
+
 # ── Patrones de detección ──────────────────────────────────────────────────────
 
 EPISODE_PATTERNS = [
@@ -598,8 +616,12 @@ EPISODE_PATTERNS = [
     (r"(?<!\d)(\d{1,2})[xX](\d{2,3})(?:[\s\-]+\d{1,2}[xX](\d{2,3})(?!\d)|-(\d{2,3})(?!\d))?", "tv"),
     # Episode.1078 / Episodio 5 / Episode07
     (r"[Ee]pisod[eo]s?[\s.\-]*(\d{1,4})", "anime"),
-    # Ep.01 / Ep01
-    (r"[Ee][Pp][\s.\-]*(\d{2,4})", "anime"),
+    # Ep.1 / Ep.01 / Ep01 -- un solo dígito también ("Franklin ... - Ep.1",
+    # "... Ep.9"): antes exigía dos (\d{2,4}) y "Ep.1".."Ep.9" se quedaban sin
+    # episodio reconocido (caían al 1 por defecto en build_new_name, todos a
+    # 1x01). La guarda (?<![A-Za-z]) ancla "Ep" como marcador propio y evita
+    # el falso positivo dentro de una palabra ("Sleep 2", "Steps 3").
+    (r"(?<![A-Za-z])[Ee][Pp][\s.\-]*(\d{1,4})", "anime"),
     # Cap.01 / Capitulo 01
     (r"[Cc]ap(?:itulo)?[\s.\-]*(\d{1,3})", "anime"),
     # - 01 - / - 01 (al final del nombre, ya sin extensión -- visto de

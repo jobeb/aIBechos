@@ -47,6 +47,33 @@ def test_detect_anime_ep_abbrev():
     assert r["media_type"] == "anime"
 
 
+def test_titulo_episodio_placeholder_se_descarta():
+    # TMDB nombra "Episode N"/"Episodio N" los episodios sin título propio;
+    # la plantilla {titulo} lo pegaba ("Franklin 1x02 Episodio 2.mp4").
+    from core.api_client import _real_episode_title
+    for ph in ("Episodio 2", "Episode 2", "Episode 02", "Capítulo 12",
+               "Chapter 7", "7", "1899", "  Episodio 5 "):
+        assert _real_episode_title(ph) == "", ph
+    for real in ("El converso", "Episode 13: El final", "Capítulo final"):
+        assert _real_episode_title(real) == real.strip()
+
+
+def test_detect_ep_un_solo_digito():
+    # Bug real (Franklin y sus Amigos): "Ep.1".."Ep.9" no se reconocían (el
+    # patrón exigía 2 dígitos) y caían todos al episodio 1 por defecto.
+    for ep in range(1, 10):
+        r = detect_episode(f"{ep:02d} - Franklin y sus Amigos - Titulo - Ep.{ep} - Dibujos.mp4")
+        assert r["season"] == 1
+        assert r["episode"] == ep, f"Ep.{ep}"
+
+
+def test_detect_ep_no_falsea_dentro_de_palabra():
+    # La guarda (?<![A-Za-z]) evita que "Ep" dentro de una palabra ("Sleep",
+    # "Steps") se tome por el marcador de episodio.
+    for name in ("Sleep 2 algo.mkv", "Steps 3 titulo.mkv"):
+        assert detect_episode(name)["episode"] is None
+
+
 def test_detect_anime_cap_spanish():
     r = detect_episode("Dragon Ball Super Capitulo 12.mp4")
     assert r["title"] == "Dragon Ball Super"
