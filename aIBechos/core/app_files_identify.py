@@ -469,10 +469,12 @@ class FilesIdentifyMixin:
                 pass
 
         self._reassign_local_rename(entry, new_name)
-        # Historial: filename = nombre original (cómo llegó), destino = ruta nueva.
+        # Historial: filename = nombre original (cómo llegó), destino = ruta
+        # nueva, old_remote = de dónde se movió. kind "reasignacion".
         try:
             self._save_history_entry(old_name, new_remote, "ok", size,
-                                     local_path=entry.path, media_info=info)
+                                     local_path=entry.path, media_info=info,
+                                     reassigned=True, old_remote=old_remote)
         except Exception:
             _log.warning("Reasignar: no se pudo apuntar en el historial", exc_info=True)
         _log.info("Reasignar: %r movido en el servidor %s -> %s", old_name, old_remote, new_remote)

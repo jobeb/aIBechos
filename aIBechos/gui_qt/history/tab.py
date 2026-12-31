@@ -1,8 +1,9 @@
 """
-Pestaña "Historial" en Qt (dentro de Info): subidas y borrados (de este
-equipo o, con "Ver todo el servidor", de todos). Buscar, reintentar una
-subida fallida, exportar el historial o el log, limpiar. Las solicitudes
-de la web viven en su propia subpestaña (gui_qt/info/requests.py).
+Pestaña "Historial" en Qt (dentro de Info): subidas, reasignaciones y
+borrados (de este equipo o, con "Ver todo el servidor", de todos). Buscar,
+reintentar una subida fallida, reasignar una subida (corregir y mover),
+exportar el historial o el log, limpiar. Las solicitudes de la web viven en
+su propia subpestaña (gui_qt/info/requests.py).
 
 Datos y sincronización: core/app_history_core.py y app_files_core.py (vía host).
 """
@@ -112,6 +113,7 @@ class HistoryModel(QAbstractTableModel):
         kind = e.get("kind", "subida")
         st = e.get("status", "ok")
         is_req, is_del = kind == "solicitud", kind == "borrado"
+        is_reassign = kind == "reasignacion"
         error_msg = e.get("error_msg", "")
         showing_error = st in NOT_UPLOADED and bool(error_msg) and not is_del and not is_req
         if role in (Qt.DisplayRole, Qt.ToolTipRole):
@@ -124,6 +126,7 @@ class HistoryModel(QAbstractTableModel):
                 return e.get("name", "") if (is_req or is_del) else e.get("filename", "")
             if col == H_KIND:
                 return ("Solicitud" if is_req else "Borrado" if is_del
+                        else "Reasignación" if is_reassign
                         else "Adelgazar" if e.get("slim") else "Subida")
             if col == H_WHO:
                 return e.get("person", "")
@@ -135,7 +138,12 @@ class HistoryModel(QAbstractTableModel):
                 if showing_error:
                     return error_msg
                 # Registros de antes de corregirlo: "Temporada 05//x.mkv"
-                return re.sub(r"/{2,}", "/", e.get("remote", "") or "")
+                dest = re.sub(r"/{2,}", "/", e.get("remote", "") or "")
+                # Una reasignación enseña a dónde está ahora; el tooltip, de
+                # dónde se movió.
+                if is_reassign and role == Qt.ToolTipRole and e.get("old_remote"):
+                    return f"Ahora: {dest}\nAntes: {e.get('old_remote')}"
+                return dest
             if col == H_SIZE:
                 return "—" if is_req else _size(e.get("size", 0))
             if col == H_STATE:
@@ -195,11 +203,11 @@ class HistoryTab(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
         head = QHBoxLayout()
-        self.title = QLabel("Historial de subidas")
+        self.title = QLabel("Historial")
         self.title.setStyleSheet("font-size: 13pt; font-weight: bold;")
         head.addWidget(self.title)
         self.show_all = QCheckBox("Ver todo el servidor")
-        self.show_all.setToolTip("Subidas y borrados de todos los equipos de este servidor")
+        self.show_all.setToolTip("Subidas, reasignaciones y borrados de todos los equipos de este servidor")
         self.show_all.toggled.connect(self._on_show_all)
         head.addWidget(self.show_all)
         head.addStretch(1)
@@ -250,11 +258,11 @@ class HistoryTab(QWidget):
         host = self.host
         if self.show_all.isChecked():
             self._all = list(reversed(host._shared_activity_history))
-            self.title.setText(f"Historial de subidas  ({len(self._all)} registros, todo el servidor)")
+            self.title.setText(f"Historial  ({len(self._all)} registros, todo el servidor)")
         else:
-            history = host._load_history()
+            history = host._load_history_combined()
             self._all = list(reversed(history))
-            self.title.setText(f"Historial de subidas  ({len(history)} registros)")
+            self.title.setText(f"Historial  ({len(history)} registros)")
         host._history_all = self._all
         self._apply_search()
 
@@ -268,7 +276,7 @@ class HistoryTab(QWidget):
         elif q:
             self.empty.setText("Ningún registro coincide con la búsqueda.")
         else:
-            self.empty.setText("Sin subidas registradas todavía.")
+            self.empty.setText("Sin registros todavía.")
 
     def on_activity_synced(self):
         if self.host._history_visible and self.show_all.isChecked():
@@ -363,24 +371,26 @@ class HistoryTab(QWidget):
         win.reassign_in_files_from_history(e)
 
     def _clear(self):
-        if not confirm(self, "Limpiar historial", "¿Borrar el historial de subidas de este equipo?",
-                       "Solo se borra el registro local; los archivos subidos no se tocan.",
+        if not confirm(self, "Limpiar historial",
+                       "¿Borrar el historial de subidas, reasignaciones y borrados de este equipo?",
+                       "Solo se borra el registro local; los archivos del servidor no se tocan.",
                        confirm_text="Limpiar", danger=True):
             return
-        try:
-            self.host._history_path().write_text("[]", encoding="utf-8")
-        except Exception:
-            pass
+        for path_fn in (self.host._history_path, self.host._deletion_history_path):
+            try:
+                path_fn().write_text("[]", encoding="utf-8")
+            except Exception:
+                pass
         self.refresh()
         self.ctx.set_status("Historial borrado", WARNING_COLOR)
 
     def _export_history(self):
-        dest, _f = QFileDialog.getSaveFileName(self, "Descargar historial", "historial_subidas.json",
+        dest, _f = QFileDialog.getSaveFileName(self, "Descargar historial", "historial.json",
                                                "JSON (*.json);;Todos los archivos (*.*)")
         if not dest:
             return
         try:
-            Path(dest).write_text(json.dumps(self.host._load_history(), ensure_ascii=False, indent=2),
+            Path(dest).write_text(json.dumps(self.host._load_history_combined(), ensure_ascii=False, indent=2),
                                   encoding="utf-8")
             self.ctx.set_status(f"Historial guardado en {dest}", SUCCESS_COLOR)
         except Exception as e:

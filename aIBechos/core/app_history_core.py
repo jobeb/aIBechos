@@ -669,6 +669,21 @@ class HistoryCoreMixin:
             own_ftp.upload_bytes(raw, self._category_stats_remote_path())
         return remote_data
 
+    def _load_history_combined(self) -> list:
+        """Subidas (y reasignaciones, que viven en el mismo archivo) MÁS los
+        borrados, para la vista de Historial de este equipo -- ordenado por
+        fecha ascendente, igual que _load_history (el llamador lo invierte
+        para enseñar lo más nuevo arriba). Los borrados de
+        deletion_history.json NO llevan "kind"; se etiquetan "borrado" aquí
+        para que el Historial los pinte como tales (si no, el modelo los
+        tomaría por subidas)."""
+        uploads = [e for e in self._load_history() if isinstance(e, dict)]
+        deletions = [{**d, "kind": "borrado"} for d in self._load_deletion_history()
+                     if isinstance(d, dict)]
+        combined = uploads + deletions
+        combined.sort(key=lambda e: e.get("ts") or 0)
+        return combined
+
     def _deletion_history_path(self) -> Path:
         return _appdata_dir() / "deletion_history.json"
 
@@ -771,8 +786,10 @@ class HistoryCoreMixin:
         elif kind == "borrado":
             haystack = (entry.get("name", ""), entry.get("reason", ""), entry.get("person", ""))
         else:
+            # Subida o reasignación: la reasignación añade la ruta anterior
+            # (old_remote) para poder encontrarla buscando de dónde se movió.
             haystack = (entry.get("filename", ""), entry.get("remote", ""), entry.get("person", ""),
-                        entry.get("error_msg", ""), entry.get("status", ""))
+                        entry.get("error_msg", ""), entry.get("status", ""), entry.get("old_remote", ""))
         return any(query in (field or "").lower() for field in haystack)
 
     def _retry_history_upload_worker(self, local_path: str, remote_dir: str, remote_filename: str):

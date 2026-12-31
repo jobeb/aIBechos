@@ -571,7 +571,8 @@ class FilesCoreMixin(FilesUploadMixin, FilesIdentifyMixin):
         return rp.stale_remote_from_history(self._load_history(), local_path, filename, new_remote)
 
     def _save_history_entry(self, filename: str, remote: str, status: str, size: int, error_msg: str = "",
-                             local_path: str = "", media_info=None, slim: bool = False):
+                             local_path: str = "", media_info=None, slim: bool = False,
+                             reassigned: bool = False, old_remote: str = ""):
         entry = {
             "ts":        _time.time(),
             "filename":  filename,
@@ -597,6 +598,17 @@ class FilesCoreMixin(FilesUploadMixin, FilesIdentifyMixin):
             # "Subida". Sigue siendo kind "subida" para estadísticas y
             # actividad compartida.
             entry["slim"] = True
+        if reassigned:
+            # Reasignación (se corrigió la identificación y se MOVIÓ el
+            # archivo ya subido, ver _reassign_uploaded): el Historial la
+            # muestra como "Reasignación" con su ruta anterior. No es una
+            # subida nueva, así que NO suma a los rankings ni al tamaño por
+            # categoría (el archivo ya se contó al subirlo); sigue siendo
+            # status "ok" para que upload_record encuentre la ubicación
+            # nueva en el servidor de cara a un retry/reasignación posterior.
+            entry["kind"] = "reasignacion"
+            if old_remote:
+                entry["old_remote"] = _re.sub(r"/{2,}", "/", old_remote)
         # Qué capítulo es (TMDB, temporada, episodio): la web avisa con esto
         # a quien sigue la serie (⚡ Seguir serie) de lo que llega al
         # servidor por cualquier vía -- el ⚡ de un PC, una solicitud o a
@@ -622,9 +634,11 @@ class FilesCoreMixin(FilesUploadMixin, FilesIdentifyMixin):
             except Exception as e:
                 _log.warning("Historial: no se pudo guardar %s: %s", self._history_path(), e)
             self._history_dirty = True
-        # Siempre notificar la subida al historial de actividad compartido
-        self._push_activity_entry_to_ftp(entry, "subida")
-        if status == "ok":
+        # Siempre notificar al historial de actividad compartido (como
+        # "reasignacion" si lo es, para que "Ver todo el servidor" la marque
+        # igual que la vista local).
+        self._push_activity_entry_to_ftp(entry, "reasignacion" if reassigned else "subida")
+        if status == "ok" and not reassigned:
             # Ranking de subidas (ver core/upload_stats.py) -- solo
             # subidas que de verdad terminaron bien, nunca errores.
             # Este hilo es daemon: si la app se cierra, se pierde, pero

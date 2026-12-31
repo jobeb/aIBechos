@@ -71,6 +71,9 @@ class _Host:
     def _load_history(self):
         return []
 
+    def _load_history_combined(self):
+        return []
+
     def _history_entry_matches(self, entry, query):
         return True
 
@@ -145,7 +148,7 @@ def test_historial_sin_solicitudes(qtbot):
     hist = info.pages["history"]
     assert not hasattr(hist, "requests")
     hist.refresh()
-    assert "Historial de subidas" in hist.title.text()
+    assert "Historial" in hist.title.text()
 
 
 def test_solicitudes_con_cancel(qtbot, monkeypatch):
@@ -248,6 +251,55 @@ def test_historial_tipo_adelgazar(qtbot):
     m.set_rows(rows)
     assert [m.data(m.index(i, H_KIND)) for i in range(3)] == ["Subida", "Adelgazar", "Borrado"]
     assert upload_summary(rows).startswith("2 subidas"), "la ligera cuenta como subida"
+
+
+def test_historial_tipo_reasignacion(qtbot):
+    from PySide6.QtCore import Qt
+    from gui_qt.history.tab import H_DEST, H_KIND, HistoryModel, upload_summary
+    m = HistoryModel()
+    rows = [{"filename": "a.mkv", "status": "ok", "remote": "/datos2/pelis/El jinete del dragon.mkv",
+             "kind": "reasignacion", "old_remote": "/datos2/pelis/El jinete.mkv"}]
+    m.set_rows(rows)
+    assert m.data(m.index(0, H_KIND)) == "Reasignación"
+    # Enseña dónde está ahora; el tooltip, de dónde se movió.
+    assert m.data(m.index(0, H_DEST)) == "/datos2/pelis/El jinete del dragon.mkv"
+    assert "Antes: /datos2/pelis/El jinete.mkv" in m.data(m.index(0, H_DEST), Qt.ToolTipRole)
+    # Una reasignación NO cuenta como subida nueva en el resumen.
+    assert upload_summary(rows) == ""
+    # Se puede volver a reasignar (acción ✏ de la fila), no reintentar.
+    assert m.data(m.index(0, 7), ActionsRole)[0].id == "reassign"
+
+
+def test_load_history_combined_mezcla_y_ordena():
+    from core.app_history_core import HistoryCoreMixin
+    host = SimpleNamespace(
+        _load_history=lambda: [{"filename": "a.mkv", "status": "ok", "remote": "/p/a.mkv", "ts": 100}],
+        _load_deletion_history=lambda: [{"name": "viejo", "reason": "vista", "ts": 50, "status": "ok"}])
+    combined = HistoryCoreMixin._load_history_combined(host)
+    # Ordenado por fecha ascendente; el borrado queda etiquetado "borrado".
+    assert [e.get("ts") for e in combined] == [50, 100]
+    assert combined[0]["kind"] == "borrado"
+    assert "kind" not in combined[1]   # la subida no se toca
+
+
+def test_save_history_reasignacion_no_duplica_estadisticas(tmp_path):
+    import threading
+    from core.app_files_core import FilesCoreMixin
+    pushed = []
+    stats = []
+    host = SimpleNamespace(config_data={"app_user_name": "Jose"}, _history_lock=threading.Lock(),
+                           _history_path=lambda: tmp_path / "h.json", _load_history=lambda: [],
+                           _push_activity_entry_to_ftp=lambda e, k: pushed.append((k, e)),
+                           _push_upload_stat_to_ftp=lambda *a: stats.append("upload"),
+                           _push_category_stat_addition_to_ftp=lambda *a: stats.append("cat"),
+                           _push_category_upload_stat_to_ftp=lambda *a: stats.append("catup"),
+                           _history_dirty=False)
+    FilesCoreMixin._save_history_entry(host, "x.mkv", "/nuevo/x.mkv", "ok", 10,
+                                       reassigned=True, old_remote="/viejo//x.mkv")
+    kind, entry = pushed[0]
+    assert kind == "reasignacion" and entry.get("kind") == "reasignacion"
+    assert entry.get("old_remote") == "/viejo/x.mkv"   # "//" normalizado
+    assert stats == []   # no suma a rankings ni a tamaño por categoría
 
 
 def test_subida_de_adelgazamiento_se_marca(tmp_path):
