@@ -375,6 +375,16 @@ class FixIdentificationDialog(QDialog):
         self.entry = entry
         self.mode = "search"
         det = entry.detected or {}
+        # Semilla de los campos: si el archivo YA está identificado, se parte
+        # de lo identificado de verdad (media_info: título limpio de TMDB,
+        # temporada y episodio), no de la detección cruda del nombre -- así,
+        # si solo el número está mal, el resto ya viene puesto y no hay que
+        # reescribirlo. Sin identificar, se cae a lo detectado del nombre.
+        info = entry.media_info
+        gi = (lambda a: getattr(info, a, None)) if info is not None else (lambda a: None)
+        seed_title = gi("title") or det.get("title", "") or ""
+        seed_season = gi("season") if gi("season") is not None else det.get("season")
+        seed_episode = gi("episode") if gi("episode") is not None else det.get("episode")
         lay = QVBoxLayout(self)
         t = QLabel(entry.name)
         t.setStyleSheet("font-weight: bold;")
@@ -395,13 +405,13 @@ class FixIdentificationDialog(QDialog):
         head.setStyleSheet("font-weight: bold;")
         lay.addWidget(head)
         self._search_widgets.append(head)
-        self.title = field("Título", det.get("title", "") or "")
+        self.title = field("Título", seed_title)
         self.title.setMinimumWidth(400)
         self.season = None
         if not entry.is_book:
-            self.season = field("Temporada", "" if det.get("season") is None else str(det["season"]))
+            self.season = field("Temporada", "" if seed_season is None else str(seed_season))
         self.episode = field("Capítulo" if entry.is_comic else "Episodio",
-                             "" if det.get("episode") is None else str(det["episode"]))
+                             "" if seed_episode is None else str(seed_episode))
 
         busy = entry.status in ("subiendo", "en_cola", "subido")
         self.use_manual = QCheckBox("Usar este nombre exacto (sin plantilla ni búsqueda)")

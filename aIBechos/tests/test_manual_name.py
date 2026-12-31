@@ -116,6 +116,34 @@ def test_dialogo_modo_manual_aplica_nombre_y_enseña_errores(qtbot):
     assert e.status == "listo"
 
 
+def test_dialogo_rellena_los_campos_con_lo_identificado(qtbot):
+    # Comodidad: si el archivo YA está identificado, el diálogo parte de la
+    # ficha (título limpio + temporada/episodio), no de la detección cruda
+    # del nombre -- así, si solo el número está mal, el resto ya viene puesto.
+    from gui_qt.files.dialogs import FixIdentificationDialog
+    e = FileEntry(r"C:\dl\01 - Franklin y sus Amigos - Titulo - Ep.1 - Dibujos.mp4")
+    e.detected = {"title": "01 Franklin Y Sus Amigos", "season": 1, "episode": 1}
+    e.media_info = MediaInfo(tmdb_id=123, media_type="tv", title="Franklin and Friends",
+                             original_title="Franklin and Friends", year="2011",
+                             season=1, episode=1)
+    d = FixIdentificationDialog(None, e, manual=False)
+    qtbot.addWidget(d)
+    assert d.title.text() == "Franklin and Friends"
+    assert d.season.text() == "1"
+    assert d.episode.text() == "1"
+
+
+def test_dialogo_sin_ficha_cae_a_lo_detectado(qtbot):
+    from gui_qt.files.dialogs import FixIdentificationDialog
+    e = FileEntry(r"C:\dl\Serie Rara 2x05.mkv")
+    e.detected = {"title": "Serie Rara", "season": 2, "episode": 5}
+    d = FixIdentificationDialog(None, e, manual=False)
+    qtbot.addWidget(d)
+    assert d.title.text() == "Serie Rara"
+    assert d.season.text() == "2"
+    assert d.episode.text() == "5"
+
+
 def test_dialogo_no_deja_nombre_manual_si_ya_esta_subido(qtbot):
     from gui_qt.files.dialogs import FixIdentificationDialog
     e = FileEntry(ENCORE)
