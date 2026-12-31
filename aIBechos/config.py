@@ -220,8 +220,12 @@ DEFAULTS = {
     # móvil. Solo con carpeta compartida configurada; intervalo en
     # segundos y tope de solicitudes activas por equipo.
     "download_requests_enabled": True,
-    "download_requests_interval": 300,
+    "download_requests_interval": 120,
     "download_requests_max_active": 5,
+    # Preferir formatos que Jellyfin reproduce directo, sin transcodificar:
+    # premia H.264 + AAC y resta a HEVC/x265 y audios pesados en el scoring
+    # de descargas (preferencia blanda, nunca filtro). Ver core/download_quality.py.
+    "p2p_prefer_directplay": True,
     # GB libres mínimos en el disco de las descargas (datos2) por debajo de
     # los cuales NO se descarga nada -- ni esta app (botón manual de
     # Descargas, autocompletado, solicitudes de la web, "Episodios que

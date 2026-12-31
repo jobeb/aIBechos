@@ -677,7 +677,7 @@ class SettingsCoreMixin:
         try:
             from core.download_quality import (
                 set_provider_lists, set_filter_lists, set_score_weights,
-                set_only_complete, LANG_CONFIG_KEYS)
+                set_only_complete, set_prefer_directplay, LANG_CONFIG_KEYS)
             if hasattr(data, "get"):
                 trusted = data.get("p2p_trusted_groups", [])
                 blocked = data.get("p2p_blocked_groups", [])
@@ -688,14 +688,17 @@ class SettingsCoreMixin:
                 exts = data.get("p2p_blocked_exts", [])
                 weights = data.get("p2p_score_weights", {})
                 only_complete = data.get("p2p_only_complete", True)
+                prefer_directplay = data.get("p2p_prefer_directplay", True)
             else:
                 trusted, blocked = [], []
                 langs, adult, sample, scr, exts, weights = {}, [], [], [], [], {}
                 only_complete = True
+                prefer_directplay = True
             set_provider_lists(trusted, blocked)
             set_filter_lists(langs, adult, sample, scr, exts)
             set_score_weights(weights)
             set_only_complete(only_complete)
+            set_prefer_directplay(prefer_directplay)
         except Exception:
             pass
 
@@ -714,7 +717,7 @@ class SettingsCoreMixin:
             "p2p_lang_fr", "p2p_lang_it", "p2p_lang_de", "p2p_lang_pt",
             "p2p_lang_ca", "p2p_blocked_adult", "p2p_blocked_sample",
             "p2p_blocked_scr", "p2p_blocked_exts", "p2p_score_weights",
-            "p2p_only_complete")}, **data})
+            "p2p_only_complete", "p2p_prefer_directplay")}, **data})
         self._set_autostart(data.get("start_with_windows", cfg("start_with_windows")))
         self.tmdb.set_api_key(data.get("tmdb_api_key", cfg("tmdb_api_key", "")))
         self.tmdb.set_language(data.get("language", cfg("language", "es-ES")))

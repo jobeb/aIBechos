@@ -29,7 +29,7 @@ _movie_ftp_cache_lock = threading.Lock()
 
 class DownloadRequestsMixin:
     # Constantes de clase (antes en App, gui/app.py)
-    _DOWNLOAD_REQUESTS_STARTUP_DELAY = 120
+    _DOWNLOAD_REQUESTS_STARTUP_DELAY = 45
     _DOWNLOAD_REQUESTS_EXPAND_CAP = 50
     #: Cada cuánto se publica el % de las descargas en marcha entre ciclos.
     #: Con 60 s, sumado a la caché de 20 s de la API y al refresco de la

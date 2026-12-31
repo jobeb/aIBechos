@@ -114,6 +114,8 @@ def test_shared_config_keys_pins_the_exact_set():
         "p2p_blocked_exts", "p2p_score_weights",
         # "Solo archivos completos": mismo motivo (criterio de descarga de grupo).
         "p2p_only_complete",
+        # "Preferir formatos sin transcodificar": criterio de descarga de grupo.
+        "p2p_prefer_directplay",
     }
 
 

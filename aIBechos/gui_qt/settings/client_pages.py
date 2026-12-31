@@ -117,6 +117,9 @@ class GeneralPage(Page):
         c.spin("Máx. descargas a la vez:", "download_requests_max_active", 1, 200, 5,
                tip="Cuántas solicitudes lanza este equipo como mucho en las últimas 2 h.\n"
                    "Las que llevan más tiempo esperando fuentes en aMule ya no cuentan.")
+        c.spin("Cada cuánto mira si hay nuevas (s):", "download_requests_interval", 60, 3600, 120,
+               tip="Cada cuánto consulta este equipo si hay solicitudes nuevas que atender.\n"
+                   "Más bajo = las coge antes; más alto = menos accesos al servidor. Mínimo 60 s.")
 
     def _browse(self):
         folder = QFileDialog.getExistingDirectory(self, "Seleccionar carpeta a vigilar",

@@ -166,6 +166,9 @@ SHARED_CONFIG_KEYS = (
     # "Solo archivos completos": no elegir/descargar nunca un resultado sin
     # fuentes completas (ver core/download_quality) -- decisión de grupo.
     "p2p_only_complete",
+    # "Preferir formatos sin transcodificar" (H.264+AAC) en el scoring --
+    # decisión de grupo: el mismo capítulo debe elegirse igual en todos.
+    "p2p_prefer_directplay",
 )
 
 

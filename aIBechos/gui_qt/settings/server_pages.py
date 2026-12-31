@@ -487,6 +487,12 @@ class DownloadPrefsPage(Page):
         c.switch("Descargar solo archivos completos", "p2p_only_complete", True)
         c.note("Nunca se elige ni se descarga un resultado sin ninguna fuente completa en la red (solo "
                "disponibilidad parcial, que podría no terminar nunca), aunque sea lo único disponible.")
+        c = self.card("Reproducción en Jellyfin")
+        c.switch("Preferir formatos sin transcodificar (H.264 + AAC)", "p2p_prefer_directplay", True)
+        c.note("Al elegir qué bajar, prioriza vídeo H.264 y audio AAC/MP3 (los que Jellyfin reproduce directo "
+               "en casi cualquier tele, PC o tablet sin transcodificar) frente a HEVC/x265 y audios pesados "
+               "(DTS/TrueHD/E-AC3/AC3), que obligan a transcodificar en muchos clientes. Es una preferencia: "
+               "si el único release disponible es HEVC, se baja igual. Afina los puntos abajo, en «Puntuación».")
         c = self.card("Proveedores")
         trusted = list_box(self.cfg.get("p2p_trusted_groups", []),
                            tip="Proveedores de confianza (esta lista es la que vale, entera: quitar uno le quita "

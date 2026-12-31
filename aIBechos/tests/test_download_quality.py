@@ -4,6 +4,7 @@ from core.download_quality import (score_download, best_result, is_adult_content
                                    is_italian_only, is_vos_content, is_french_content,
                                    is_german_only, is_portuguese_only,
                                    eligible_results, set_only_complete,
+                                   set_prefer_directplay,
                                    _typical_from_sizes)
 from core.amule_client import AmuleSearchResult as R
 
@@ -44,6 +45,50 @@ def test_sin_flag_los_parciales_siguen_siendo_elegibles():
     results = [_r(1, "Serie S01E01 1080p spa", sources=20, complete=False)]
     assert best_result(results, "Serie S01E01") is not None
     assert len(eligible_results(results)) == 1
+
+
+@pytest.fixture
+def prefer_directplay():
+    """Activa "preferir formatos sin transcodificar" solo durante el test."""
+    set_prefer_directplay(True)
+    try:
+        yield
+    finally:
+        set_prefer_directplay(False)
+
+
+def test_directplay_premia_h264_aac_sobre_hevc(prefer_directplay):
+    h264 = _r(1, "Serie S01E01 1080p spa x264 AAC")
+    hevc = _r(2, "Serie S01E01 1080p spa x265 DTS")
+    assert (score_download(h264, "Serie S01E01")
+            > score_download(hevc, "Serie S01E01"))
+    assert best_result([h264, hevc], "Serie S01E01").number == 1
+
+
+def test_directplay_sin_flag_el_codec_no_cambia_la_nota():
+    # Por defecto (flag off) H.264/AAC y HEVC/DTS puntúan igual: la
+    # preferencia no está activa.
+    h264 = _r(1, "Serie S01E01 1080p spa x264 AAC")
+    hevc = _r(2, "Serie S01E01 1080p spa x265 DTS")
+    assert score_download(h264, "Serie S01E01") == score_download(hevc, "Serie S01E01")
+
+
+def test_directplay_neutro_si_el_nombre_no_declara_codec():
+    plain = _r(1, "Serie S01E01 1080p spa")
+    set_prefer_directplay(True)
+    try:
+        con = score_download(plain, "Serie S01E01")
+    finally:
+        set_prefer_directplay(False)
+    sin = score_download(plain, "Serie S01E01")
+    assert con == sin
+
+
+def test_directplay_es_preferencia_no_filtro(prefer_directplay):
+    # Aunque el único release sea HEVC/DTS, sigue siendo elegible y bajable.
+    hevc = _r(1, "Serie S01E01 1080p spa x265 DTS", sources=10, complete=True)
+    assert [r.number for r in eligible_results([hevc])] == [1]
+    assert best_result([hevc], "Serie S01E01") is not None
 
 
 def test_best_result_empty():

@@ -178,6 +178,18 @@ _NON_VIDEO_EXTS = {
 # Servidor → Preferencias descargas.
 _GRUPOS_RE = re.compile(r"\b(?:dts|x264|hevvc|x265)\b",
                         re.IGNORECASE)
+# Codecs de vídeo/audio para la preferencia "sin transcodificar" (Direct
+# Play en Jellyfin): H.264 + AAC es lo que reproduce directo casi cualquier
+# tele/navegador/tablet sin que el servidor transcodifique; HEVC/x265 y los
+# audios pesados (DTS/TrueHD/E-AC3/AC3/Atmos) obligan a transcodificar en
+# muchos clientes. Solo se detecta por las etiquetas del NOMBRE (lo único
+# que trae un resultado de aMule): es una pista, no el stream real.
+_H264_RE = re.compile(r"\b(?:x264|h[\s.\-]?264|avc)\b", re.IGNORECASE)
+_HEVC_RE = re.compile(r"\b(?:x265|h[\s.\-]?265|hevc)\b", re.IGNORECASE)
+_AAC_RE = re.compile(r"\b(?:aac|mp3)\b", re.IGNORECASE)
+_HEAVY_AUDIO_RE = re.compile(
+    r"\b(?:dts(?:[\s.\-]?hd)?|truehd|e[\s.\-]?ac[\s.\-]?3|ac[\s.\-]?3|dd\+|ddp|atmos)\b",
+    re.IGNORECASE)
 # Grupos de P2P de confianza (bonus +25 en el scoring): la lista VIVA está
 # en config.py::p2p_trusted_groups y se edita en Ajustes → Servidor →
 # Preferencias descargas, apartado Proveedores (ver set_provider_lists).
@@ -668,6 +680,9 @@ SCORE_WEIGHT_DEFAULTS = {
     "size_ok": 2.0, "size_bad": -30.0,
     "size_in_range": 3.0, "size_out_range": -15.0,
     "min_best_score": 15.0,
+    # Preferencia "sin transcodificar" (solo activa con p2p_prefer_directplay):
+    "dp_h264": 10.0, "dp_hevc": -12.0,
+    "dp_aac": 8.0, "dp_heavy_audio": -8.0,
 }
 # Etiquetas cortas para la GUI (sección Puntuación): (grupo, etiqueta).
 SCORE_WEIGHT_LABELS = {
@@ -708,6 +723,10 @@ SCORE_WEIGHT_LABELS = {
     "size_in_range": ("Tamaño", "En rango"),
     "size_out_range": ("Tamaño", "Fuera de rango"),
     "min_best_score": ("Umbral", "Mínimo destacar"),
+    "dp_h264": ("Reproducción directa", "H.264/AVC"),
+    "dp_hevc": ("Reproducción directa", "HEVC/x265"),
+    "dp_aac": ("Reproducción directa", "AAC/MP3"),
+    "dp_heavy_audio": ("Reproducción directa", "DTS/AC3/TrueHD"),
 }
 # Explicación de cada peso para los tooltips de la GUI (sección
 # Puntuación). Una o dos líneas: qué significa que un release lo gane.
@@ -749,6 +768,10 @@ SCORE_WEIGHT_TIPS = {
     "size_in_range": "Pesa lo normal para su resolución (p. ej. un capítulo 1080p entre 400 MB y 2 GB). Solo vale cuando la app aún NO conoce la serie.",
     "size_out_range": "Pesa algo imposible para su resolución (diminuto o pasado). Solo vale cuando la app aún NO conoce la serie.",
     "min_best_score": "Por debajo de esta nota no se destaca ni descarga NADA.",
+    "dp_h264": "Vídeo H.264/AVC: lo reproduce directo casi cualquier cliente de Jellyfin sin transcodificar. Solo cuenta si la preferencia «sin transcodificar» está activada.",
+    "dp_hevc": "Vídeo HEVC/x265/H.265: ocupa menos pero obliga a transcodificar en muchos clientes (navegador, teles viejas). Solo resta si la preferencia «sin transcodificar» está activada.",
+    "dp_aac": "Audio AAC o MP3: compatible casi en todo sin transcodificar. Solo cuenta si la preferencia «sin transcodificar» está activada.",
+    "dp_heavy_audio": "Audio DTS/TrueHD/E-AC3/AC3/Atmos: suele transcodificar en salidas estéreo. Solo resta si la preferencia «sin transcodificar» está activada.",
 }
 # Explicación de cada grupo de pesos (cabeceras de la GUI).
 SCORE_GROUP_TIPS = {
@@ -763,6 +786,7 @@ SCORE_GROUP_TIPS = {
     "Fuentes": "Más fuentes y completo = más fiable.",
     "Tamaño": "Si la app conoce la serie, compara con sus capítulos (Proporcionado/Desviado); si no, con la resolución (En rango/Fuera de rango).",
     "Umbral": "Nota mínima para recomendar y descargar algo.",
+    "Reproducción directa": "Solo si está activada la preferencia «sin transcodificar»: premia H.264+AAC (Direct Play en casi todo) y resta a HEVC y audios pesados, que obligan a transcodificar en muchos clientes.",
 }
 
 _WEIGHTS: dict = dict(SCORE_WEIGHT_DEFAULTS)
@@ -795,6 +819,45 @@ def is_incomplete_result(result) -> bool:
         return getattr(result, "complete", True) is False
     except Exception:
         return False
+
+
+# Si True, el scoring prefiere formatos que Jellyfin reproduce directo (sin
+# transcodificar): premia H.264 + AAC/MP3 y resta a HEVC/x265 y audios
+# pesados (DTS/TrueHD/E-AC3/AC3/Atmos). Es una PREFERENCIA blanda (desempata
+# hacia lo compatible), nunca un filtro: si el único release disponible es
+# HEVC, se baja igual. Lo fija la app desde config (p2p_prefer_directplay,
+# por defecto True); el módulo arranca en False para no alterar el scorer en
+# tests que no lo activan a propósito. Como todo lo detecta por las
+# etiquetas del nombre, un release sin codec en el nombre no se toca (neutro).
+_PREFER_DIRECTPLAY: bool = False
+
+
+def set_prefer_directplay(value: bool) -> None:
+    """Activa/desactiva la preferencia de "formatos sin transcodificar"
+    (llamada al arrancar la app y al guardar Ajustes). Nunca lanza."""
+    global _PREFER_DIRECTPLAY
+    try:
+        _PREFER_DIRECTPLAY = bool(value)
+    except Exception:
+        _PREFER_DIRECTPLAY = False
+
+
+def _directplay_delta(name: str) -> float:
+    """Ajuste de puntuación por codec/audio según las etiquetas del nombre,
+    0.0 si la preferencia está apagada o el nombre no declara codec. Vídeo y
+    audio se evalúan por separado; un release sin pista no se penaliza."""
+    if not _PREFER_DIRECTPLAY:
+        return 0.0
+    delta = 0.0
+    if _H264_RE.search(name):
+        delta += _W("dp_h264")
+    elif _HEVC_RE.search(name):
+        delta += _W("dp_hevc")
+    if _AAC_RE.search(name):
+        delta += _W("dp_aac")
+    elif _HEAVY_AUDIO_RE.search(name):
+        delta += _W("dp_heavy_audio")
+    return delta
 
 
 def set_score_weights(overrides=None) -> None:
@@ -1366,6 +1429,10 @@ def score_download(result: AmuleSearchResult,
     # Indicadores técnicos genéricos (codecs)
     if _GRUPOS_RE.search(name):
         score += _W("tech_generic")
+    # Preferencia "sin transcodificar" (Direct Play en Jellyfin): H.264+AAC
+    # suma, HEVC y audios pesados restan. Neutro si está apagada o el nombre
+    # no declara codec (ver _directplay_delta / p2p_prefer_directplay).
+    score += _directplay_delta(name)
     # Proveedores de confianza de la lista efectiva (ver set_provider_lists,
     # Ajustes → Servidor → Preferencias descargas, apartado Proveedores):
     # cuando el candidato lleva uno, es un indicador fuerte de que es la
@@ -1487,6 +1554,9 @@ def explain_score(result: AmuleSearchResult, query: str = "", expected_year: int
         lines.append(f"Extensión no-vídeo → {_W('ext_nonvideo'):+.0f}")
     if _GRUPOS_RE.search(name):
         lines.append(f"Indicador técnico → {_W('tech_generic'):+.0f}")
+    _dp = _directplay_delta(name)
+    if _dp:
+        lines.append(f"Reproducción directa (codec/audio) → {_dp:+.0f}")
     if _SAMPLE_RE.search(name) or sample_match(name):
         lines.append(f"Muestra/trailer → {_W('sample'):+.0f}")
     if _SCR_RE.search(name) or scr_match(name):
